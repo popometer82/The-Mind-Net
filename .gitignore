@@ -1,0 +1,18 @@
+# Backups & Logs
+*.bak
+*.log
+*.tmp
+
+# Python Dev-Server Cache
+__pycache__/
+*.pyc
+
+# Lokale Umgebungs- & Config-Dateien
+.env
+config.local.*
+
+# OS & Editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
