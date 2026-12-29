@@ -1,4 +1,4 @@
-"""Kleiner lokaler HTTP-Testserver fuer The Mind Net (v0.2.0).
+"""Kleiner lokaler HTTP-Testserver fuer The Mind Net (v0.3.0).
 Bindet strikt an Loopback (127.0.0.1) und deaktiviert Browser-Caching
 (Cache-Control: no-store, no-cache, must-revalidate).
 """

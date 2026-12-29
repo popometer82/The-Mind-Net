@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#121511">
-  <title>The Mind Net – v0.2.0</title>
+  <title>The Mind Net – v0.3.0</title>
   <link rel="stylesheet" href="style.css">
   <!-- PeerJS 1.5.5 via jsDelivr (fuer WebRTC Signaling). Im Lokal-Mock nicht noetig. -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
@@ -19,10 +19,10 @@
         <span class="brand-dot" id="global-status-dot" aria-hidden="true"></span>
         <div>
           <h1>The Mind Net</h1>
-          <p class="subtitle">Spielbarer Kern &amp; Grace-Period</p>
+          <p class="subtitle">Komplett &amp; Mobil-Politur</p>
         </div>
       </div>
-      <span class="badge version-badge">v0.2.0</span>
+      <span class="badge version-badge">v0.3.0</span>
     </header>
 
     <!-- Ansicht 1: Lobby (Raum erstellen / beitreten) -->
@@ -88,7 +88,7 @@
       <p id="lobby-feedback" class="feedback hidden" role="alert"></p>
 
       <section class="panel info-strip">
-        <strong>Multi-Tab-Tipp:</strong> F&uuml;r Tests auf einem PC im Raum die Option <em>Multi-Tab-Test-Hilfen</em> aufklappen: Dort l&auml;sst sich das Sync-Ritual auf Klick/Einrasten stellen und die Grace Period auf 2500 ms (Slow-Mo) dehnen.
+        <strong>Multi-Tab-Tipp:</strong> Im Host-Tab vor Spielstart <em>Multi-Tab-Test-Hilfen</em> aufklappen f&uuml;r PC-Sync-Einrasten und 2500&nbsp;ms Slow-Mo. Im Client-Tab l&auml;sst sich im Diagnose-Panel ein Verbindungsabbruch zum Reconnect-Test simulieren.
       </section>
     </main>
 
@@ -105,12 +105,28 @@
             <span id="room-role-pill" class="pill">--</span>
             <span id="room-phase-pill" class="pill pill-olive">LOBBY</span>
             <span id="room-conn-pill" class="pill">--</span>
+            <span id="room-slowmo-pill" class="pill pill-amber hidden">SLOW-MO 2,5 s</span>
+            <span id="room-pcsync-pill" class="pill pill-amber hidden">PC-SYNC</span>
           </div>
         </div>
         <div class="room-actions">
-          <button id="btn-copy-link" class="btn btn-ghost btn-sm" type="button">Link kopieren</button>
-          <button id="btn-wake-lock" class="btn btn-ghost btn-sm" type="button" title="Bildschirm aktiv halten">Wake Lock: Aus</button>
+          <button id="btn-copy-link" class="btn btn-ghost btn-sm" type="button">Link</button>
+          <button id="btn-toggle-sound" class="btn btn-ghost btn-sm" type="button" title="Dezente Audio-Signale umschalten">Ton: An</button>
+          <button id="btn-toggle-vib" class="btn btn-ghost btn-sm" type="button" title="Haptisches Feedback umschalten">Vib: An</button>
+          <button id="btn-wake-lock" class="btn btn-ghost btn-sm" type="button" title="Bildschirm aktiv halten (Auto im Raum)">Wake: Aus</button>
           <button id="btn-leave-room" class="btn btn-danger btn-sm" type="button">Verlassen</button>
+        </div>
+      </section>
+
+      <!-- Visueller Reconnect-Hinweis (Host Signaling, Client-Abbruch oder Offline-Mitspieler) -->
+      <section id="reconnect-banner" class="reconnect-banner hidden" role="alert">
+        <div class="reconnect-text">
+          <strong id="reconnect-title">Verbindung unterbrochen</strong>
+          <span id="reconnect-detail">--</span>
+        </div>
+        <div class="reconnect-actions">
+          <button id="btn-reconnect-now" class="btn btn-primary btn-sm" type="button">Jetzt neu verbinden</button>
+          <button id="btn-reconnect-leave" class="btn btn-ghost btn-sm" type="button">Zur Lobby</button>
         </div>
       </section>
 
@@ -134,7 +150,7 @@
             4 Spieler: Level 8 &middot; 4 Leben &middot; 1 Wurfstern
           </p>
           <p class="muted small-note">
-            Hinweis v0.2.0: Wurfstern-Belohnungen werden bereits gez&auml;hlt (max. 3). Die Abstimmung zum Einsetzen folgt in v0.3.0.
+            Belohnungen: Level 2/5/8 &rarr; +1 Wurfstern (max. 3) &middot; Level 3/6/9 &rarr; +1 Leben (max. 5). Wurfstern-Abstimmung aktiv.
           </p>
           <button id="btn-start-game" class="btn btn-primary btn-block" type="button" disabled>
             Spiel starten (mind. 2 Spieler)
@@ -189,7 +205,7 @@
           </div>
         </section>
 
-        <!-- Kurzer Event-Banner (z. B. Grace-Save) -->
+        <!-- Kurzer Event-Banner (z. B. Grace-Save, Abbruch, Go) -->
         <div id="game-banner" class="game-banner hidden" role="status"></div>
 
         <!-- Kompakte Spieler-Leiste -->
@@ -227,7 +243,10 @@
           <div class="pile-zone">
             <div class="pile-meta">
               <span class="label">Ablagestapel</span>
-              <span id="pile-count-pill" class="pill pill-muted">0 gespielt</span>
+              <div class="btn-row">
+                <span id="pile-slowmo-badge" class="pill pill-amber hidden">Slow-Mo: 2,5 s</span>
+                <span id="pile-count-pill" class="pill pill-muted">0 gespielt</span>
+              </div>
             </div>
             <div class="pile-row">
               <div id="pile-top-card" class="play-card pile-card is-empty">--</div>
@@ -236,6 +255,31 @@
                 <div id="pile-history" class="pile-history">
                   <span class="muted small-note">Noch keine Karte gelegt</span>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Wurfstern-Steuerung & Abstimmungsleiste -->
+          <div id="shuriken-bar" class="shuriken-bar">
+            <div id="shuriken-idle" class="shuriken-row">
+              <div class="shuriken-info">
+                <strong>&#9733; Wurfstern</strong>
+                <span id="shuriken-idle-sub" class="muted small-note">Alle legen ihre niedrigste Karte offen ab.</span>
+              </div>
+              <button id="btn-propose-shuriken" class="btn btn-secondary btn-sm" type="button">
+                Wurfstern vorschlagen
+              </button>
+            </div>
+
+            <div id="shuriken-vote-box" class="shuriken-vote-box hidden">
+              <div class="shuriken-vote-head">
+                <strong id="shuriken-vote-title">Wurfstern vorgeschlagen!</strong>
+                <span id="shuriken-vote-count" class="pill pill-amber">1 / 2</span>
+              </div>
+              <p id="shuriken-vote-sub" class="muted small-note" style="margin: 0;">--</p>
+              <div class="shuriken-vote-actions">
+                <button id="btn-shuriken-yes" class="btn btn-primary btn-sm" type="button">Zustimmen (&#9733;)</button>
+                <button id="btn-shuriken-no" class="btn btn-danger btn-sm" type="button">Ablehnen</button>
               </div>
             </div>
           </div>
@@ -254,10 +298,26 @@
           </div>
         </section>
 
+        <!-- Phase: SHURIKEN_RESOLVE -->
+        <section id="panel-shuriken" class="panel stage-card shuriken-resolve-panel hidden">
+          <h2>&#9733; Wurfstern eingesetzt!</h2>
+          <p id="shuriken-resolve-summary" class="muted">Jeder Spieler hat seine niedrigste Karte offen abgelegt.</p>
+          <div class="mistake-detail shuriken-detail">
+            <div class="mistake-discard-col">
+              <span class="label">Offen abgelegte niedrigste Karten</span>
+              <div id="shuriken-discarded-list" class="discard-list"></div>
+            </div>
+          </div>
+          <p class="muted small-note" id="shuriken-resolve-meta">Verbleibende Wurfsterne: --</p>
+          <button id="btn-shuriken-continue" class="btn btn-primary btn-block hidden" type="button">Weiter</button>
+          <p id="shuriken-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host &hellip;</p>
+        </section>
+
         <!-- Phase: MISTAKE_PAUSE -->
         <section id="panel-mistake" class="panel stage-card mistake-panel hidden">
           <h2>Regelfehler &ndash; -1 Leben</h2>
           <p id="mistake-summary" class="muted">--</p>
+          <p id="mistake-extra" class="muted small-note hidden"></p>
           <div class="mistake-detail">
             <div>
               <span class="label">Gespielt</span>
@@ -320,7 +380,7 @@
         </section>
       </div>
 
-      <!-- Einklappbare Diagnose & Ereignis-Log (im Spiel kompakt) -->
+      <!-- Einklappbare Diagnose & Ereignis-Log -->
       <details id="diagnostics-panel" class="panel details-panel">
         <summary>Netzwerk-Diagnose, Clock-Sync &amp; Ereignis-Log (<span id="diag-summary-rtt">-- ms</span>)</summary>
         <div class="details-body">
@@ -328,6 +388,7 @@
             <span class="label" style="margin: 0;">Clock-Sync (5 Initial-Pings &middot; Auto-Refresh 30 s)</span>
             <div class="btn-row">
               <button id="btn-sync-now" class="btn btn-ghost btn-sm" type="button">Sync jetzt</button>
+              <button id="btn-sim-disconnect" class="btn btn-ghost btn-sm hidden" type="button" title="Simuliert einen Verbindungsabbruch zum Testen des Auto-Reconnects">Test: Abbruch</button>
               <button id="btn-host-to-lobby" class="btn btn-ghost btn-sm hidden" type="button">Lobby-Reset</button>
               <button id="btn-clear-log" class="btn btn-ghost btn-sm" type="button">Log leeren</button>
             </div>

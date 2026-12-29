@@ -1,6 +1,7 @@
-/* The Mind Net - js/network.js (v0.2.0)
+/* The Mind Net - js/network.js (v0.3.0)
  * Abstraktionsschicht fuer PeerJS (WebRTC) und lokalen BroadcastChannel-Mock-Modus.
- * Enthält kontinuierliche Clock-Synchronisation (5 Initial-Pings + Auto-Refresh alle 30 s, Median-Offset).
+ * Kontinuierlicher Clock-Sync (5 Initial-Pings + 30-s-Auto-Refresh, Median-Offset),
+ * Reconnect-Unterstuetzung (Signaling-Reconnect & Test-Disconnect).
  */
 (function (global) {
   "use strict";
@@ -299,9 +300,9 @@
             return;
           }
           if (env.kind === "TO_HOST" && isValidMessage(env.payload) && env.from) {
-            if (env.payload.type === "BYE") {
+            if (env.payload.type === "BYE" || env.payload.type === "TEMP_DROP") {
               if (this.knownClients.delete(env.from) && this.callbacks.onPeerClose) {
-                this.callbacks.onPeerClose(env.from);
+                this.callbacks.onPeerClose(env.from, env.payload.type === "BYE");
               }
               return;
             }
@@ -332,6 +333,25 @@
     sendToClient(peerId, payload) {
       if (this.role !== "host") return;
       this._rawPost({ kind: "TO_CLIENT", to: peerId, payload: payload });
+    }
+
+    simulateClientDrop() {
+      if (this.role !== "client" || this.closed) return;
+      try {
+        if (this.channel) {
+          this.channel.postMessage({ kind: "TO_HOST", from: this.peerId, payload: { type: "TEMP_DROP" } });
+        }
+      } catch (_err) { /* noop */ }
+      this.closed = true;
+      this._timers.forEach((id) => global.clearTimeout(id));
+      this._timers.clear();
+      if (this.channel) {
+        this.channel.close();
+        this.channel = null;
+      }
+      if (this.callbacks.onHostClose) {
+        this.callbacks.onHostClose("Simulierter Verbindungsabbruch (Test).");
+      }
     }
 
     close() {
@@ -414,7 +434,9 @@
 
         this.peer.on("disconnected", () => {
           if (this.closed) return;
-          if (this.callbacks.onStatus) {
+          if (this.callbacks.onSignalingState) {
+            this.callbacks.onSignalingState("disconnected", "Signaling-Server getrennt – versuche Reconnect …");
+          } else if (this.callbacks.onStatus) {
             this.callbacks.onStatus("warn", "Signaling-Verbindung getrennt – versuche Reconnect …");
           }
           try {
@@ -426,6 +448,10 @@
 
         this.peer.on("open", (id) => {
           this.peerId = id;
+          if (settled && this.callbacks.onSignalingState) {
+            this.callbacks.onSignalingState("connected", "Signaling-Verbindung wiederhergestellt.");
+            return;
+          }
           if (this.role === "host") {
             global.clearTimeout(timeoutId);
             settled = true;
@@ -480,8 +506,8 @@
 
             conn.on("data", (data) => {
               if (this.closed || !isValidMessage(data)) return;
-              if (data.type === "BYE") {
-                this._dropClient(remoteId);
+              if (data.type === "BYE" || data.type === "TEMP_DROP") {
+                this._dropClient(remoteId, data.type === "BYE");
                 return;
               }
               if (this.callbacks.onMessage) {
@@ -490,18 +516,49 @@
             });
 
             conn.on("close", () => {
-              this._dropClient(remoteId);
+              this._dropClient(remoteId, false);
             });
 
             conn.on("error", () => {
-              this._dropClient(remoteId);
+              this._dropClient(remoteId, false);
             });
           });
         }
       });
     }
 
-    _dropClient(remoteId) {
+    reconnectSignaling() {
+      if (this.closed || !this.peer || this.peer.destroyed) return false;
+      try {
+        this.peer.reconnect();
+        return true;
+      } catch (_err) {
+        return false;
+      }
+    }
+
+    simulateClientDrop() {
+      if (this.role !== "client" || this.closed) return;
+      try {
+        if (this.hostConn && this.hostConn.open) {
+          this.hostConn.send({ type: "TEMP_DROP" });
+        }
+      } catch (_err) { /* noop */ }
+      this.closed = true;
+      if (this.hostConn) {
+        try { this.hostConn.close(); } catch (_err) { /* noop */ }
+        this.hostConn = null;
+      }
+      if (this.peer) {
+        try { this.peer.destroy(); } catch (_err) { /* noop */ }
+        this.peer = null;
+      }
+      if (this.callbacks.onHostClose) {
+        this.callbacks.onHostClose("Simulierter Verbindungsabbruch (Test).");
+      }
+    }
+
+    _dropClient(remoteId, voluntary) {
       const existing = this.clientConns.get(remoteId);
       if (!existing) return;
       this.clientConns.delete(remoteId);
@@ -511,7 +568,7 @@
         // Ignorieren
       }
       if (!this.closed && this.callbacks.onPeerClose) {
-        this.callbacks.onPeerClose(remoteId);
+        this.callbacks.onPeerClose(remoteId, Boolean(voluntary));
       }
     }
 
@@ -571,13 +628,16 @@
     async start() {
       const cb = {
         onMessage: (fromId, msg) => this._handleIncoming(fromId, msg),
-        onPeerClose: (peerId) => {
-          if (this.handlers.onPeerClose) this.handlers.onPeerClose(peerId);
+        onPeerClose: (peerId, voluntary) => {
+          if (this.handlers.onPeerClose) this.handlers.onPeerClose(peerId, voluntary);
         },
         onHostClose: (reason) => {
           this.connected = false;
           if (this.clockSync) this.clockSync.stop();
           if (this.handlers.onHostClose) this.handlers.onHostClose(reason);
+        },
+        onSignalingState: (state, text) => {
+          if (this.handlers.onSignalingState) this.handlers.onSignalingState(state, text);
         },
         onStatus: (level, text) => {
           if (this.handlers.onStatus) this.handlers.onStatus(level, text);
@@ -638,6 +698,21 @@
 
     triggerClockSyncNow() {
       if (this.clockSync) this.clockSync.triggerBurst();
+    }
+
+    reconnectSignaling() {
+      if (this.transport && typeof this.transport.reconnectSignaling === "function") {
+        return this.transport.reconnectSignaling();
+      }
+      return false;
+    }
+
+    simulateClientDrop() {
+      if (this.transport && typeof this.transport.simulateClientDrop === "function") {
+        this.connected = false;
+        if (this.clockSync) this.clockSync.stop();
+        this.transport.simulateClientDrop();
+      }
     }
 
     getEstimatedHostNow() {

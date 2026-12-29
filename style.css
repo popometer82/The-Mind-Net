@@ -1,4 +1,4 @@
-/* The Mind Net - v0.2.0
+/* The Mind Net - v0.3.0
  * Performantes Dark-UI ohne schwere Filter/Blur-Effekte (mobil- & tablet-freundlich).
  */
 
@@ -22,6 +22,7 @@
   --danger: #d15b52;
   --danger-bg: #351b19;
   --info: #7fa7bd;
+  --info-bg: #15242d;
 
   --radius: 12px;
   --radius-sm: 8px;
@@ -190,12 +191,44 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  align-items: center;
 }
 
 .info-strip {
   font-size: 0.85rem;
   color: var(--text-muted);
   background: var(--surface-inset);
+}
+
+/* Reconnect Banner */
+.reconnect-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  border: 2px solid var(--amber);
+  background: var(--amber-bg);
+  color: #fce2b3;
+}
+
+.reconnect-banner.is-error {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: #fbd0cc;
+}
+
+.reconnect-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.88rem;
+}
+
+.reconnect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* Details / Accordion */
@@ -346,9 +379,10 @@ input[type="range"] {
   transition: background-color 110ms ease, border-color 110ms ease;
 }
 
-.btn:disabled { opacity: 0.52; cursor: not-allowed; }
+.btn:disabled { opacity: 0.48; cursor: not-allowed; }
 .btn-block { width: 100%; }
 .btn-sm { min-height: 34px; padding: 5px 10px; font-size: 0.8rem; }
+.btn-xs { min-height: 26px; padding: 2px 8px; font-size: 0.72rem; }
 
 .btn-primary { background: var(--olive-dark); border-color: var(--olive); }
 .btn-primary:hover:not(:disabled) { background: #5f7540; }
@@ -361,6 +395,12 @@ input[type="range"] {
 
 .btn-danger { background: var(--danger-bg); border-color: var(--danger); color: #f4ccc9; }
 .btn-danger:hover:not(:disabled) { background: #472320; }
+
+.btn-active {
+  border-color: var(--olive);
+  background: #24301a;
+  color: #dcf0b9;
+}
 
 /* Badges & Pills */
 .badge,
@@ -384,6 +424,7 @@ input[type="range"] {
 .pill-ok { border-color: #2f6132; background: var(--ok-bg); color: #9ed9a1; }
 .pill-amber { border-color: #7d571e; background: var(--amber-bg); color: #f4c982; }
 .pill-danger { border-color: var(--danger); background: var(--danger-bg); color: #f2b7b2; }
+.pill-info { border-color: #3f6a82; background: var(--info-bg); color: #b7d8eb; }
 
 /* Feedback Alerts & Banners */
 .feedback {
@@ -410,6 +451,8 @@ input[type="range"] {
 .game-banner.grace { border-color: var(--ok); background: var(--ok-bg); color: #b8f0bb; }
 .game-banner.go { border-color: var(--olive); background: #263118; color: #daf0b4; }
 .game-banner.warn { border-color: var(--amber); background: var(--amber-bg); color: #f6cf8a; }
+.game-banner.cancel { border-color: var(--danger); background: var(--danger-bg); color: #ffd0cc; }
+.game-banner.shuriken { border-color: var(--info); background: var(--info-bg); color: #c7e5f5; }
 
 /* Room Header Bar */
 .room-bar {
@@ -457,6 +500,12 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.player-card.is-offline {
+  border-style: dashed;
+  border-color: var(--amber);
+  opacity: 0.72;
 }
 
 .player-top {
@@ -528,6 +577,17 @@ input[type="range"] {
   background: var(--ok-bg);
 }
 
+.gp-tile.is-voted {
+  border-color: var(--info);
+  background: var(--info-bg);
+}
+
+.gp-tile.is-offline {
+  border-style: dashed;
+  border-color: var(--danger);
+  background: #231615;
+}
+
 .gp-head {
   display: flex;
   align-items: center;
@@ -575,6 +635,99 @@ input[type="range"] {
   background: var(--ok);
   color: #0b1c0c;
   border-color: #9be09f;
+}
+
+.gp-tile.is-voted .gp-flag {
+  background: var(--info);
+  color: #0b1921;
+  border-color: #b7d8eb;
+}
+
+.gp-tile.is-offline .gp-flag {
+  background: var(--danger);
+  color: #fff;
+  border-color: #e8918a;
+}
+
+/* Shuriken Bar & Voting */
+.shuriken-bar {
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.shuriken-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.shuriken-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shuriken-info strong {
+  font-size: 0.9rem;
+  color: #c8e3f2;
+}
+
+.shuriken-vote-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--info-bg);
+  border: 2px solid var(--info);
+}
+
+.shuriken-vote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shuriken-vote-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shuriken-vote-actions .btn {
+  flex: 1;
+  min-width: 120px;
+}
+
+.shuriken-resolve-panel {
+  border-color: var(--info);
+  background: #141f26;
+}
+
+.shuriken-detail {
+  border-color: #2f5569;
+}
+
+.shuriken-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: var(--info-bg);
+  border: 1px solid var(--info);
+  font-size: 0.86rem;
+  color: #d6eefb;
+}
+
+.shuriken-chip strong {
+  font-family: var(--mono);
+  font-size: 1.05rem;
 }
 
 /* Playing Cards */
@@ -772,6 +925,13 @@ input[type="range"] {
 }
 .arm-pad.is-cancel .arm-pad-sub { color: #f0aba5; }
 
+.arm-pad.is-abort-flash {
+  background: #3d1e1c;
+  border-color: var(--danger);
+  color: #ffd4d0;
+}
+.arm-pad.is-abort-flash .arm-pad-sub { color: #f5b4ae; }
+
 .arm-pad.is-disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -879,7 +1039,7 @@ input[type="range"] {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -913,4 +1073,5 @@ input[type="range"] {
   .stats-grid { grid-template-columns: repeat(4, 1fr); }
   .clock-compare { flex-direction: row; justify-content: space-between; }
   .room-bar { flex-direction: row; align-items: center; justify-content: space-between; }
+  .reconnect-banner { flex-direction: row; align-items: center; justify-content: space-between; }
 }

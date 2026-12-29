@@ -1,31 +1,31 @@
-/* The Mind Net - js/host.js (v0.2.0)
- * Autoritativer Host-Zustand & Spielkern nach Originalregeln:
- * LOBBY -> SYNC_READY -> PLAYING -> (MISTAKE_PAUSE | LEVEL_CLEAR) -> VICTORY | GAME_OVER
- * (SHURIKEN_RESOLVE folgt in v0.3.0)
+/* The Mind Net - js/host.js (v0.3.0)
+ * Autoritativer Host-Zustand & komplette Spielregeln:
+ * LOBBY -> SYNC_READY -> PLAYING -> (MISTAKE_PAUSE | SHURIKEN_RESOLVE | LEVEL_CLEAR) -> VICTORY | GAME_OVER
  *
- * Datenschutz: Kein Client erhaelt Einsicht in fremde Handkarten oder gepufferte Grace-Karten.
- * Selbst die oeffentliche Kartenanzahl (cardCount) zaehlt gepufferte Karten erst nach Aufloesung ab.
+ * Neu in v0.3.0:
+ * - Wurfstern-Abstimmungsprozess (SHURIKEN_PROPOSE / SHURIKEN_VOTE / SHURIKEN_RESOLVE)
+ * - Graceful Reconnect waehrend laufender Partie ueber clientToken (Handkarten bleiben erhalten)
+ * - Ausfuehrlicheres Fehler-Log (inkl. alsoSorted, Stapel-Top und verbleibender Tiefstkarte)
+ * - Eindeutige Audio-/Haptik-Cues im Snapshot (kein Doppel-Ausloesen bei Sync-Broadcasts)
  */
 (function (global) {
   "use strict";
 
   const MIN_PLAYERS = 2;
   const MAX_PLAYERS = 4;
-  const MAX_EVENTS = 40;
+  const MAX_EVENTS = 50;
   const MAX_LIVES = 5;
   const MAX_STARS = 3;
   const PLAYTIME_MAX_BACK_MS = 500;
   const DEFAULT_GRACE_MS = 300;
   const SYNC_HOLD_DURATION_MS = 1000;
 
-  // Originalregeln nach Spieleranzahl
   const GAME_CONFIGS = {
     2: { targetLevel: 12, lives: 2, stars: 1 },
     3: { targetLevel: 10, lives: 3, stars: 1 },
     4: { targetLevel: 8, lives: 4, stars: 1 }
   };
 
-  // Belohnungen nach Abschluss des jeweiligen Levels
   const STAR_REWARD_LEVELS = new Set([2, 5, 8]);
   const LIFE_REWARD_LEVELS = new Set([3, 6, 9]);
 
@@ -86,11 +86,12 @@
       this._graceTimerId = null;
       this._syncTimerId = null;
       this._bannerSeq = 0;
+      this._cueSeq = 0;
 
       this.state = {
-        version: "0.2.0",
+        version: "0.3.0",
         roomCode: this.roomCode,
-        phase: "LOBBY", // LOBBY | SYNC_READY | PLAYING | MISTAKE_PAUSE | LEVEL_CLEAR | VICTORY | GAME_OVER
+        phase: "LOBBY", // LOBBY | SYNC_READY | PLAYING | MISTAKE_PAUSE | SHURIKEN_RESOLVE | LEVEL_CLEAR | VICTORY | GAME_OVER
         players: [],
         events: [],
         options: {
@@ -106,26 +107,32 @@
         syncHoldStartedAt: null,
         syncHoldDurationMs: SYNC_HOLD_DURATION_MS,
         pendingPlays: [],
+        shurikenVote: null,    // { proposerId, proposerName, voters: [id, ...] }
+        lastShuriken: null,    // { proposerName, discarded: [{playerId, playerName, card}], starsLeft }
         lastMistake: null,
         lastReward: null,
         lastBanner: null,
+        lastCue: null,
         stats: {
           mistakes: 0,
-          graceSaves: 0
+          graceSaves: 0,
+          shurikensUsed: 0
         }
       };
 
       const hostName = sanitizePlayerName(opts.hostName, "Host");
-      this.state.players.push(this._createPlayer(this.hostPeerId, hostName, true));
+      this.state.players.push(this._createPlayer(this.hostPeerId, hostName, true, "HOST_TOKEN"));
       this._pushEvent("ok", "Raum " + this.roomCode + " eröffnet (" + hostName + " ist Host).");
     }
 
-    _createPlayer(id, name, isHost) {
+    _createPlayer(id, name, isHost, token) {
       return {
         id: id,
+        token: token || id,
         name: name,
         isHost: Boolean(isHost),
         connected: true,
+        disconnectedAt: null,
         armed: false,
         armedSince: null,
         readyHeld: false,
@@ -163,8 +170,22 @@
       };
     }
 
+    _emitCue(type) {
+      this._cueSeq += 1;
+      this.state.lastCue = {
+        id: this._cueSeq,
+        type: type,
+        at: Date.now()
+      };
+    }
+
     _findPlayer(peerId) {
       return this.state.players.find(function (p) { return p.id === peerId; }) || null;
+    }
+
+    _findPlayerByToken(token) {
+      if (!token) return null;
+      return this.state.players.find(function (p) { return p.token === token; }) || null;
     }
 
     _clearTimers() {
@@ -218,7 +239,6 @@
       return lowest;
     }
 
-    /* Selektiver Snapshot: verhindert Info-Leaks inkl. cardCount waehrend Grace-Period */
     buildSnapshotFor(recipientId) {
       const me = this._findPlayer(recipientId);
       const pendingByPlayer = new Map();
@@ -229,6 +249,12 @@
           myPendingCard = entry.card;
         }
       }
+
+      const vote = this.state.shurikenVote ? {
+        proposerId: this.state.shurikenVote.proposerId,
+        proposerName: this.state.shurikenVote.proposerName,
+        voters: this.state.shurikenVote.voters.slice()
+      } : null;
 
       return {
         version: this.state.version,
@@ -249,12 +275,16 @@
         remainingCards: this._countRemainingCards(),
         syncHoldStartedAt: this.state.syncHoldStartedAt,
         syncHoldDurationMs: this.state.syncHoldDurationMs,
+        shurikenVote: vote,
+        lastShuriken: this.state.lastShuriken,
         lastMistake: this.state.lastMistake,
         lastReward: this.state.lastReward,
         lastBanner: this.state.lastBanner,
+        lastCue: this.state.lastCue,
         stats: {
           mistakes: this.state.stats.mistakes,
-          graceSaves: this.state.stats.graceSaves
+          graceSaves: this.state.stats.graceSaves,
+          shurikensUsed: this.state.stats.shurikensUsed
         },
         players: this.state.players.map(function (p) {
           return {
@@ -262,9 +292,9 @@
             name: p.name,
             isHost: p.isHost,
             connected: p.connected,
+            disconnectedAt: p.disconnectedAt,
             armed: p.armed,
             readyHeld: p.readyHeld,
-            // Gepufferte Karten zaehlen fuer das Team erst als ausgespielt, wenn der Host aufgeloest hat
             cardCount: p.hand.length + (pendingByPlayer.get(p.id) || 0),
             rttMs: p.rttMs,
             offsetMs: p.offsetMs,
@@ -279,7 +309,7 @@
           hand: me.hand.slice(),
           pendingCard: myPendingCard
         } : null,
-        events: this.state.events.slice(0, 20)
+        events: this.state.events.slice(0, 25)
       };
     }
 
@@ -312,6 +342,12 @@
         case "PLAY_CARD":
           this._handlePlayCard(fromId, msg);
           break;
+        case "SHURIKEN_PROPOSE":
+          this._handleShurikenPropose(fromId);
+          break;
+        case "SHURIKEN_VOTE":
+          this._handleShurikenVote(fromId, msg);
+          break;
         default:
           break;
       }
@@ -336,9 +372,11 @@
     }
 
     startNewGame() {
+      // Offline-Leichen aus Lobby vorher aufraeumen
+      this.state.players = this.state.players.filter(function (p) { return p.connected; });
       const count = this.state.players.length;
       if (count < MIN_PLAYERS || count > MAX_PLAYERS) {
-        this._pushEvent("warn", "Spielstart benötigt 2 bis 4 Spieler.");
+        this._pushEvent("warn", "Spielstart benötigt 2 bis 4 verbundene Spieler.");
         this.broadcast();
         return false;
       }
@@ -348,10 +386,12 @@
       this.state.targetLevel = cfg.targetLevel;
       this.state.lives = cfg.lives;
       this.state.stars = cfg.stars;
-      this.state.stats = { mistakes: 0, graceSaves: 0 };
+      this.state.stats = { mistakes: 0, graceSaves: 0, shurikensUsed: 0 };
       this.state.lastMistake = null;
+      this.state.lastShuriken = null;
       this.state.lastReward = null;
       this.state.lastBanner = null;
+      this.state.shurikenVote = null;
       this.state.pileVersion = 0;
 
       this._prepareLevel(1);
@@ -370,6 +410,7 @@
       this.state.level = nextLvl;
       this.state.lastReward = null;
       this.state.lastMistake = null;
+      this.state.lastShuriken = null;
       this._prepareLevel(nextLvl);
       this._pushEvent("info", "Level " + nextLvl + " ausgeteilt – bereit zur Synchronisation.");
       this.broadcast();
@@ -382,6 +423,7 @@
 
       if (this.state.lives <= 0) {
         this.state.phase = "GAME_OVER";
+        this._emitCue("gameOver");
         this.broadcast();
         return;
       }
@@ -391,9 +433,26 @@
       } else {
         this.state.phase = "PLAYING";
         this._setBanner("go", "Weiter geht's!");
+        this._emitCue("syncGo");
         this._pushEvent("info", "Runde fortgesetzt.");
-        this.broadcast();
       }
+      this.broadcast();
+    }
+
+    continueAfterShuriken() {
+      if (this.state.phase !== "SHURIKEN_RESOLVE") return;
+      this._resetAllArms();
+      this.state.lastShuriken = null;
+
+      if (this._countRemainingCards() === 0) {
+        this._enterLevelClearOrVictory();
+      } else {
+        this.state.phase = "PLAYING";
+        this._setBanner("go", "Weiter geht's!");
+        this._emitCue("syncGo");
+        this._pushEvent("info", "Runde nach Wurfstern fortgesetzt.");
+      }
+      this.broadcast();
     }
 
     returnToLobby() {
@@ -402,11 +461,15 @@
       this.state.level = 0;
       this.state.pile = [];
       this.state.pendingPlays = [];
+      this.state.shurikenVote = null;
+      this.state.lastShuriken = null;
       this.state.lastMistake = null;
       this.state.lastReward = null;
       this.state.lastBanner = null;
       this._resetAllArms();
       this._resetAllReady();
+      // Getrennte Spieler beim Lobby-Reset entfernen
+      this.state.players = this.state.players.filter(function (p) { return p.connected; });
       for (const p of this.state.players) {
         p.hand = [];
       }
@@ -414,6 +477,36 @@
       this.broadcast();
     }
 
+    removeOfflinePlayer(playerId) {
+      const idx = this.state.players.findIndex(function (p) { return p.id === playerId && !p.isHost && !p.connected; });
+      if (idx === -1) return;
+      const removed = this.state.players[idx];
+      this.state.players.splice(idx, 1);
+
+      this.state.pendingPlays = this.state.pendingPlays.filter(function (e) { return e.playerId !== playerId; });
+      if (this.state.shurikenVote) {
+        this.state.shurikenVote.voters = this.state.shurikenVote.voters.filter(function (id) { return id !== playerId; });
+      }
+      this._pushEvent("warn", "Offline-Spieler " + removed.name + " vom Host entfernt.");
+
+      if (this.state.phase !== "LOBBY" && this.state.players.length < MIN_PLAYERS) {
+        this.returnToLobby();
+        return;
+      }
+      if (this.state.phase === "SYNC_READY") {
+        this._evaluateSyncHold();
+      } else if (this.state.phase === "PLAYING") {
+        if (this.state.shurikenVote) this._checkShurikenConsensus();
+        if (this.state.pendingPlays.length > 0) {
+          this._tryEarlyGraceResolve();
+        } else if (this._countRemainingCards() === 0) {
+          this._enterLevelClearOrVictory();
+        }
+      }
+      this.broadcast();
+    }
+
+    /* Lokale Host-Aktionen */
     setHostReadyHold(held) {
       this._handleReadyHold(this.hostPeerId, { held: held });
     }
@@ -426,37 +519,41 @@
       this._handlePlayCard(this.hostPeerId, { card: card, clientPlayTime: Date.now() });
     }
 
-    handleDisconnect(peerId) {
+    proposeHostShuriken() {
+      this._handleShurikenPropose(this.hostPeerId);
+    }
+
+    voteHostShuriken(approve) {
+      this._handleShurikenVote(this.hostPeerId, { approve: approve });
+    }
+
+    handleDisconnect(peerId, voluntary) {
       const idx = this.state.players.findIndex(function (p) { return p.id === peerId; });
       if (idx === -1) return;
-      const removed = this.state.players[idx];
-      this.state.players.splice(idx, 1);
+      const p = this.state.players[idx];
 
-      this.state.pendingPlays = this.state.pendingPlays.filter(function (entry) {
-        return entry.playerId !== peerId;
-      });
-
-      this._pushEvent("warn", removed.name + " hat den Raum verlassen.");
-
-      if (this.state.phase !== "LOBBY" && this.state.players.length < MIN_PLAYERS) {
-        this._clearTimers();
-        this.state.phase = "LOBBY";
-        this.state.pile = [];
-        this.state.pendingPlays = [];
-        this._resetAllArms();
-        this._resetAllReady();
-        for (const p of this.state.players) p.hand = [];
-        this._pushEvent("warn", "Zu wenige Spieler übrig – zurück zur Lobby.");
-      } else if (this.state.phase === "SYNC_READY") {
-        this._evaluateSyncHold();
-      } else if (this.state.phase === "PLAYING") {
-        if (this.state.pendingPlays.length > 0) {
-          this._tryEarlyGraceResolve();
-        } else if (this._countRemainingCards() === 0) {
-          this._enterLevelClearOrVictory();
-        }
+      // In der Lobby direkt entfernen
+      if (this.state.phase === "LOBBY") {
+        this.state.players.splice(idx, 1);
+        this._pushEvent("warn", p.name + " hat den Raum verlassen.");
+        this.broadcast();
+        return;
       }
 
+      // Im laufenden Spiel: Slot + Handkarten fuer Reconnect erhalten!
+      p.connected = false;
+      p.disconnectedAt = Date.now();
+      p.armed = false;
+      p.armedSince = null;
+      p.readyHeld = false;
+
+      if (this.state.phase === "SYNC_READY") {
+        this._evaluateSyncHold();
+      }
+
+      const reasonTag = voluntary ? "hat den Raum verlassen" : "Verbindung unterbrochen – warte auf Reconnect";
+      this._pushEvent("warn", p.name + ": " + reasonTag + ".");
+      this._setBanner("warn", p.name + " getrennt – warte auf Reconnect …");
       this.broadcast();
     }
 
@@ -469,6 +566,7 @@
       this.state.phase = "SYNC_READY";
       this.state.pile = [];
       this.state.pendingPlays = [];
+      this.state.shurikenVote = null;
       this.state.lastBanner = null;
       this._resetAllArms();
       this._resetAllReady();
@@ -484,11 +582,35 @@
     }
 
     _handleJoin(peerId, msg) {
-      const existing = this._findPlayer(peerId);
+      const token = typeof msg.clientToken === "string" && msg.clientToken.trim() ? msg.clientToken.trim() : null;
+
+      // 1. Pruefen ob Reconnect ueber clientToken oder gleiche peerId
+      const existing = this._findPlayerByToken(token) || this._findPlayer(peerId);
       if (existing) {
+        const oldId = existing.id;
+        existing.id = peerId;
         existing.connected = true;
-        existing.name = sanitizePlayerName(msg.name, existing.name);
-        this.sendToClient(peerId, { type: "WELCOME", playerId: peerId, roomCode: this.roomCode });
+        existing.disconnectedAt = null;
+        if (msg.name) existing.name = sanitizePlayerName(msg.name, existing.name);
+
+        // Referenzen auf alte peerId umhaengen (pendingPlays & shurikenVote)
+        if (oldId !== peerId) {
+          for (const entry of this.state.pendingPlays) {
+            if (entry.playerId === oldId) entry.playerId = peerId;
+          }
+          if (this.state.shurikenVote) {
+            if (this.state.shurikenVote.proposerId === oldId) {
+              this.state.shurikenVote.proposerId = peerId;
+            }
+            this.state.shurikenVote.voters = this.state.shurikenVote.voters.map(function (id) {
+              return id === oldId ? peerId : id;
+            });
+          }
+        }
+
+        this._pushEvent("ok", existing.name + " ist wieder verbunden (Reconnect erfolgreich).");
+        this._setBanner("go", existing.name + " wieder verbunden!");
+        this.sendToClient(peerId, { type: "WELCOME", playerId: peerId, roomCode: this.roomCode, reconnected: true });
         this.broadcast();
         return;
       }
@@ -512,10 +634,10 @@
 
       const fallbackName = "Spieler " + (this.state.players.length + 1);
       const name = sanitizePlayerName(msg.name, fallbackName);
-      this.state.players.push(this._createPlayer(peerId, name, false));
+      this.state.players.push(this._createPlayer(peerId, name, false, token || peerId));
       this._pushEvent("ok", name + " ist beigetreten.");
 
-      this.sendToClient(peerId, { type: "WELCOME", playerId: peerId, roomCode: this.roomCode });
+      this.sendToClient(peerId, { type: "WELCOME", playerId: peerId, roomCode: this.roomCode, reconnected: false });
       this.broadcast();
     }
 
@@ -538,7 +660,7 @@
     _handleReadyHold(peerId, msg) {
       if (this.state.phase !== "SYNC_READY") return;
       const p = this._findPlayer(peerId);
-      if (!p) return;
+      if (!p || !p.connected) return;
 
       const held = Boolean(msg.held);
       if (p.readyHeld === held) return;
@@ -551,7 +673,7 @@
     _evaluateSyncHold() {
       if (this.state.phase !== "SYNC_READY") return;
       const allReady = this.state.players.length >= MIN_PLAYERS &&
-        this.state.players.every(function (p) { return p.readyHeld; });
+        this.state.players.every(function (p) { return p.connected && p.readyHeld; });
 
       if (allReady) {
         if (this._syncTimerId === null) {
@@ -561,7 +683,7 @@
             this._syncTimerId = null;
             if (this.state.phase !== "SYNC_READY") return;
             const stillAll = this.state.players.length >= MIN_PLAYERS &&
-              this.state.players.every(function (p) { return p.readyHeld; });
+              this.state.players.every(function (p) { return p.connected && p.readyHeld; });
             if (!stillAll) {
               this.state.syncHoldStartedAt = null;
               this.broadcast();
@@ -572,6 +694,7 @@
             this._resetAllArms();
             this.state.phase = "PLAYING";
             this._setBanner("go", "Level " + this.state.level + " läuft!");
+            this._emitCue("syncGo");
             this._pushEvent("ok", "Level " + this.state.level + " gestartet!");
             this.broadcast();
           }, SYNC_HOLD_DURATION_MS);
@@ -585,7 +708,7 @@
     _handleArmState(peerId, msg) {
       if (this.state.phase !== "PLAYING") return;
       const p = this._findPlayer(peerId);
-      if (!p || p.hand.length === 0) return;
+      if (!p || !p.connected || p.hand.length === 0) return;
 
       const nextArmed = Boolean(msg.armed);
       if (p.armed === nextArmed) return;
@@ -595,14 +718,125 @@
       this.broadcast();
     }
 
+    /* ------------------------------
+     * Wurfstern-Abstimmung (v0.3.0)
+     * ------------------------------ */
+    _handleShurikenPropose(peerId) {
+      if (this.state.phase !== "PLAYING") return;
+      if (this.state.stars <= 0) return;
+      if (this.state.pendingPlays.length > 0) return;
+      if (this._countRemainingCards() === 0) return;
+      if (this.state.shurikenVote) return;
+
+      const p = this._findPlayer(peerId);
+      if (!p || !p.connected) return;
+
+      this.state.shurikenVote = {
+        proposerId: p.id,
+        proposerName: p.name,
+        voters: [p.id]
+      };
+      this._resetAllArms();
+      this._emitCue("shurikenVote");
+      this._pushEvent("info", p.name + " schlägt einen Wurfstern vor (1/" + this.state.players.length + ").");
+      this._checkShurikenConsensus();
+      this.broadcast();
+    }
+
+    _handleShurikenVote(peerId, msg) {
+      if (this.state.phase !== "PLAYING" || !this.state.shurikenVote) return;
+      const p = this._findPlayer(peerId);
+      if (!p || !p.connected) return;
+
+      const approve = Boolean(msg.approve);
+      if (!approve) {
+        const wasProposer = this.state.shurikenVote.proposerId === p.id;
+        this.state.shurikenVote = null;
+        const msgText = wasProposer
+          ? p.name + " hat den Wurfstern-Vorschlag zurückgezogen."
+          : p.name + " lehnt den Wurfstern ab – weiter!";
+        this._setBanner("warn", msgText);
+        this._pushEvent("info", msgText);
+        this.broadcast();
+        return;
+      }
+
+      if (this.state.shurikenVote.voters.indexOf(p.id) === -1) {
+        this.state.shurikenVote.voters.push(p.id);
+        this._pushEvent(
+          "info",
+          p.name + " stimmt dem Wurfstern zu (" + this.state.shurikenVote.voters.length + "/" + this.state.players.length + ")."
+        );
+      }
+
+      this._checkShurikenConsensus();
+      this.broadcast();
+    }
+
+    _checkShurikenConsensus() {
+      if (!this.state.shurikenVote || this.state.phase !== "PLAYING") return;
+      // Alle Spieler muessen verbunden sein und zugestimmt haben
+      const allConnected = this.state.players.every(function (p) { return p.connected; });
+      if (!allConnected) return;
+
+      const voterSet = new Set(this.state.shurikenVote.voters);
+      const unanimous = this.state.players.every(function (p) { return voterSet.has(p.id); });
+      if (!unanimous) return;
+
+      // Wurfstern einloesen!
+      const proposerName = this.state.shurikenVote.proposerName;
+      this.state.shurikenVote = null;
+      this._clearGraceTimer();
+      this._resetAllArms();
+
+      this.state.stars = Math.max(0, this.state.stars - 1);
+      this.state.stats.shurikensUsed += 1;
+
+      const discarded = [];
+      for (const p of this.state.players) {
+        if (p.hand.length > 0) {
+          const lowest = p.hand.shift();
+          discarded.push({ playerId: p.id, playerName: p.name, card: lowest });
+        }
+      }
+      discarded.sort(function (a, b) { return a.card - b.card; });
+
+      this.state.lastShuriken = {
+        proposerName: proposerName,
+        discarded: discarded,
+        starsLeft: this.state.stars,
+        remainingCards: this._countRemainingCards()
+      };
+      this.state.phase = "SHURIKEN_RESOLVE";
+      this._emitCue("shurikenResolve");
+
+      const discText = discarded.length > 0
+        ? discarded.map(function (d) { return d.card + " (" + d.playerName + ")"; }).join(", ")
+        : "keine";
+      this._pushEvent(
+        "ok",
+        "WURFSTERN eingesetzt (Vorschlag: " + proposerName + ") – abgelegt: " + discText +
+        " | Rest-Wurfsterne: " + this.state.stars + "/" + MAX_STARS + "."
+      );
+    }
+
+    /* ------------------------------
+     * Karte spielen & Grace Period
+     * ------------------------------ */
     _handlePlayCard(peerId, msg) {
       if (this.state.phase !== "PLAYING") return;
       const p = this._findPlayer(peerId);
-      if (!p || p.hand.length === 0) return;
+      if (!p || !p.connected || p.hand.length === 0) return;
 
       const card = Number(msg.card);
       if (!Number.isInteger(card) || p.hand[0] !== card) {
         return;
+      }
+
+      // Falls eine Wurfstern-Abstimmung offen war, bricht ein regulärer Zug sie sauber ab
+      if (this.state.shurikenVote) {
+        this.state.shurikenVote = null;
+        this._pushEvent("info", "Wurfstern-Abstimmung abgebrochen (" + p.name + " hat gespielt).");
       }
 
       const hostNow = Date.now();
@@ -629,6 +863,7 @@
         this._commitCardsToPile([entry]);
         const clampNote = check.wasClamped ? " [gekappt: " + check.reason + "]" : "";
         this._pushEvent("ok", p.name + " legt " + card + " (0 ms sofort, Δ=" + deltaMs + " ms" + clampNote + ").");
+        this._emitCue("play");
         this._afterCardsCommitted();
         this.broadcast();
         return;
@@ -663,9 +898,11 @@
           this.state.stats.graceSaves += 1;
           const seqText = sorted.map(function (e) { return e.card + " (" + e.playerName + ")"; }).join(" → ");
           this._setBanner("grace", "Grace-Save! " + seqText + " rechtzeitig sortiert.");
+          this._emitCue("graceSave");
           this._pushEvent("ok", "Grace-Period gerettet: " + seqText + ".");
         } else {
           const single = sorted[0];
+          this._emitCue("play");
           this._pushEvent("ok", single.playerName + " legt " + single.card + " (aufgelöst).");
         }
         this._afterCardsCommitted();
@@ -689,11 +926,16 @@
         if (sorted.length > 1) {
           this.state.stats.graceSaves += 1;
           this._setBanner("grace", "Grace-Save! Karten rechtzeitig sortiert.");
+          this._emitCue("graceSave");
+        } else {
+          this._emitCue("play");
         }
         this._afterCardsCommitted();
         this.broadcast();
         return;
       }
+
+      const prevPileTop = this.state.pile.length > 0 ? this.state.pile[this.state.pile.length - 1].card : "–";
 
       const discarded = [];
       for (const p of this.state.players) {
@@ -714,26 +956,38 @@
       this.state.lives = Math.max(0, this.state.lives - 1);
       this.state.stats.mistakes += 1;
 
+      const alsoSortedEntries = sorted.length > 1
+        ? sorted.map(function (e) { return e.card + " (" + e.playerName + ")"; })
+        : null;
+
       this.state.lastMistake = {
         playedCard: maxPlayed.card,
         playedByName: maxPlayed.playerName,
-        alsoSorted: sorted.length > 1 ? sorted.map(function (e) { return e.card; }) : null,
+        alsoSorted: alsoSortedEntries,
+        prevPileTop: prevPileTop,
         discarded: discarded,
         livesLeft: this.state.lives
       };
 
       const discText = discarded.map(function (d) { return d.card + " (" + d.playerName + ")"; }).join(", ");
+      const nextLowest = this._findLowestRemainingInHands();
+      const nextLowStr = Number.isFinite(nextLowest) ? String(nextLowest) : "keine";
+      const alsoStr = alsoSortedEntries ? " | Puffer-Karten: [" + alsoSortedEntries.join(" → ") + "]" : "";
+
       this._pushEvent(
         "err",
-        "FEHLER: " + maxPlayed.playerName + " spielte " + maxPlayed.card +
-        " – abgeworfen: " + discText + " (-1 Leben, Rest: " + this.state.lives + ")."
+        "FEHLER (Lvl " + this.state.level + "): " + maxPlayed.playerName + " spielte " + maxPlayed.card +
+        " (Stapel davor: " + prevPileTop + alsoStr + ") – übersprungen & abgeworfen: " + discText +
+        " | danach tiefste Handkarte: " + nextLowStr + " | -1 Leben (Rest: " + this.state.lives + "/" + MAX_LIVES + ")."
       );
 
       if (this.state.lives <= 0) {
         this.state.phase = "GAME_OVER";
+        this._emitCue("gameOver");
         this._pushEvent("err", "GAME OVER in Level " + this.state.level + "!");
       } else {
         this.state.phase = "MISTAKE_PAUSE";
+        this._emitCue("mistake");
       }
 
       this.broadcast();
@@ -761,10 +1015,12 @@
     _enterLevelClearOrVictory() {
       this._clearTimers();
       this._resetAllArms();
+      this.state.shurikenVote = null;
 
       if (this.state.level >= this.state.targetLevel) {
         this.state.phase = "VICTORY";
         this.state.lastReward = null;
+        this._emitCue("victory");
         this._pushEvent("ok", "SIEG! Alle " + this.state.targetLevel + " Level geschafft!");
         return;
       }
@@ -798,6 +1054,7 @@
         text: rewardText
       };
       this.state.phase = "LEVEL_CLEAR";
+      this._emitCue("levelClear");
       this._pushEvent("ok", "Level " + this.state.level + " geschafft! " + rewardText);
     }
   }
