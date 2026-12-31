@@ -11,6 +11,8 @@
   <script src="js/network.js" defer></script>
   <script src="js/host.js" defer></script>
   <script src="js/ui.js" defer></script>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#121212">
 </head>
 <body>
   <div class="app">
@@ -431,5 +433,12 @@
       </details>
     </main>
   </div>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js');
+      });
+    }
+  </script>
 </body>
 </html>
