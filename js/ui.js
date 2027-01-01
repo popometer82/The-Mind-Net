@@ -1,8 +1,5 @@
-/* The Mind Net - js/ui.js (v0.3.0)
- * Lobby, komplettes Spielfeld inkl. Wurfstern-Abstimmung (SHURIKEN_RESOLVE),
- * dezente Web-Audio-Signale, Haptik (Vibration), automatischer Screen Wake Lock,
- * visuelle Reconnect-Hinweise (Client Auto-Reconnect + Host Signaling),
- * sichtbares Slow-Mo-Badge im HUD & deutliches Abbruch-Feedback beim Hold-to-Arm.
+/* The Mind Net - js/ui.js (v1.0.0)
+ * Verschlanktes Spieler-UI (Ein-Screen-Smartphone-Fokus) + optionaler ?debug=1 Modus.
  */
 (function (global) {
   "use strict";
@@ -11,6 +8,7 @@
   const STORAGE_MODE_KEY = "tmn_transport_mode";
   const STORAGE_SOUND_KEY = "tmn_sound_enabled";
   const STORAGE_VIB_KEY = "tmn_vib_enabled";
+  const STORAGE_DEBUG_KEY = "tmn_debug_mode";
   const SESSION_TOKEN_KEY = "tmn_client_token";
 
   const RECONNECT_DELAYS_MS = [1500, 3000, 5000, 7500, 10000];
@@ -26,6 +24,7 @@
   let clientToken = null;
   let latestSnapshot = null;
   let uiTimerId = null;
+  let debugMode = false;
 
   // Audio, Haptik & Wake Lock
   let soundEnabled = true;
@@ -127,8 +126,42 @@
     return div.innerHTML;
   }
 
+  function applyDebugMode(enabled, persist) {
+    debugMode = Boolean(enabled);
+    if (persist) {
+      safeSetStorage(STORAGE_DEBUG_KEY, debugMode ? "1" : "0");
+    }
+    document.body.classList.toggle("is-debug", debugMode);
+    if (dom.btnToggleDebug) {
+      dom.btnToggleDebug.textContent = debugMode ? "Debug: An" : "Debug: Aus";
+      dom.btnToggleDebug.classList.toggle("btn-active", debugMode);
+    }
+    syncDebugControlsVisibility();
+    if (currentRole !== null) {
+      startUILoop();
+      if (latestSnapshot) {
+        renderHostEvents(latestSnapshot.events);
+      }
+    }
+  }
+
+  function syncDebugControlsVisibility() {
+    if (dom.hostTestOptions) {
+      dom.hostTestOptions.classList.toggle("hidden", currentRole !== "host" || !debugMode);
+    }
+    if (dom.btnSyncNow) {
+      dom.btnSyncNow.classList.toggle("hidden", currentRole === "host" || !debugMode);
+    }
+    if (dom.btnSimDisconnect) {
+      dom.btnSimDisconnect.classList.toggle("hidden", currentRole === "host" || !debugMode);
+    }
+    if (dom.mockSettingsRoom) {
+      dom.mockSettingsRoom.classList.toggle("hidden", currentMode !== "mock" || !debugMode);
+    }
+  }
+
   /* ------------------------------
-   * Dezente Audio-Signale (Web Audio API, 100% offline)
+   * Audio & Haptik (100% offline)
    * ------------------------------ */
   function ensureAudioContext() {
     if (!soundEnabled) return null;
@@ -226,9 +259,6 @@
     } catch (_err) { /* noop */ }
   }
 
-  /* ------------------------------
-   * Haptisches Feedback (Vibration API)
-   * ------------------------------ */
   function playVibCue(cueType) {
     if (!vibEnabled) return;
     if (typeof navigator.vibrate !== "function") return;
@@ -286,13 +316,13 @@
     bannerHideTimer = global.setTimeout(() => {
       dom.gameBanner.classList.add("hidden");
       bannerHideTimer = null;
-    }, durationMs || 2800);
+    }, durationMs || 2400);
   }
 
   function showGameBanner(banner) {
     if (!banner || banner.id === lastShownBannerId) return;
     lastShownBannerId = banner.id;
-    showLocalGameBanner(banner.kind, banner.text, 3200);
+    showLocalGameBanner(banner.kind, banner.text, 2800);
   }
 
   function setStatusDot(state) {
@@ -300,42 +330,39 @@
   }
 
   function updateReconnectBanner() {
-    // Fall 1: Client ist im Reconnect-Prozess
     if (currentRole === "client" && isReconnecting) {
       dom.reconnectBanner.classList.remove("hidden");
       dom.reconnectBanner.classList.add("is-error");
-      dom.reconnectTitle.textContent = "Verbindung zum Host unterbrochen";
+      dom.reconnectTitle.textContent = "Verbindung unterbrochen";
       const maxTries = RECONNECT_DELAYS_MS.length;
       dom.reconnectDetail.textContent = reconnectAttempt < maxTries
-        ? "Automatischer Reconnect-Versuch " + (reconnectAttempt + 1) + " / " + maxTries + " läuft …"
-        : "Automatischer Reconnect erschöpft. Host prüfen oder manuell neu verbinden.";
+        ? "Reconnect " + (reconnectAttempt + 1) + " / " + maxTries + "…"
+        : "Reconnect fehlgeschlagen.";
       dom.btnReconnectNow.classList.remove("hidden");
-      dom.btnReconnectNow.textContent = "Jetzt neu verbinden";
+      dom.btnReconnectNow.textContent = "Neu verbinden";
       dom.btnReconnectLeave.classList.remove("hidden");
       return;
     }
 
-    // Fall 2: Host hat Signaling-Verbindung zum PeerJS-Server verloren
     if (currentRole === "host" && hostSignalingLost) {
       dom.reconnectBanner.classList.remove("hidden");
       dom.reconnectBanner.classList.remove("is-error");
-      dom.reconnectTitle.textContent = "PeerJS-Signaling getrennt (Host)";
-      dom.reconnectDetail.textContent = "Bestehende Spieler bleiben verbunden, neue Beitritte/Reconnects pausieren bis zur Wiederverbindung.";
+      dom.reconnectTitle.textContent = "Signaling getrennt";
+      dom.reconnectDetail.textContent = "Neue Beitritte pausieren.";
       dom.btnReconnectNow.classList.remove("hidden");
-      dom.btnReconnectNow.textContent = "Signaling neu verbinden";
+      dom.btnReconnectNow.textContent = "Neu verbinden";
       dom.btnReconnectLeave.classList.add("hidden");
       return;
     }
 
-    // Fall 3: Im laufenden Spiel ist mindestens ein Mitspieler offline
     if (latestSnapshot && latestSnapshot.phase !== "LOBBY") {
-      const offline = latestSnapshot.players.filter(function (p) { return !p.connected; });
+      const offline = latestSnapshot.players.filter((p) => !p.connected);
       if (offline.length > 0) {
-        const names = offline.map(function (p) { return p.name; }).join(", ");
+        const names = offline.map((p) => p.name).join(", ");
         dom.reconnectBanner.classList.remove("hidden");
         dom.reconnectBanner.classList.remove("is-error");
-        dom.reconnectTitle.textContent = "Mitspieler getrennt – warte auf Reconnect";
-        dom.reconnectDetail.textContent = names + " hat die Verbindung verloren. Handkarten bleiben für den Wiedereinstieg gesichert.";
+        dom.reconnectTitle.textContent = "Mitspieler getrennt";
+        dom.reconnectDetail.textContent = names + " – Karten bleiben gesichert.";
         dom.btnReconnectNow.classList.add("hidden");
         dom.btnReconnectLeave.classList.add("hidden");
         return;
@@ -346,6 +373,7 @@
   }
 
   function appendLocalLog(level, text) {
+    if (!debugMode) return;
     const li = document.createElement("li");
     li.className = "log-" + (level || "info");
     const t = document.createElement("span");
@@ -362,9 +390,10 @@
   }
 
   function renderHostEvents(events) {
+    if (!debugMode) return;
     dom.eventLog.innerHTML = "";
     if (!events || events.length === 0) return;
-    events.forEach(function (ev) {
+    events.forEach((ev) => {
       const li = document.createElement("li");
       li.className = "log-" + (ev.level || "info");
       const t = document.createElement("span");
@@ -379,6 +408,7 @@
   }
 
   function getSelectedMode() {
+    if (!debugMode) return "peerjs";
     const checked = document.querySelector('input[name="transport-mode"]:checked');
     return checked ? checked.value : "peerjs";
   }
@@ -392,7 +422,7 @@
   function updateModeUI() {
     const mode = getSelectedMode();
     safeSetStorage(STORAGE_MODE_KEY, mode);
-    dom.mockSettingsLobby.classList.toggle("hidden", mode !== "mock");
+    dom.mockSettingsLobby.classList.toggle("hidden", mode !== "mock" || !debugMode);
   }
 
   function syncLagSliders(val) {
@@ -416,7 +446,7 @@
       dom.peerLibStatus.textContent = "PeerJS bereit";
       dom.peerLibStatus.className = "pill pill-ok";
     } else {
-      dom.peerLibStatus.textContent = "PeerJS nicht geladen (Offline?)";
+      dom.peerLibStatus.textContent = "Offline / Kein PeerJS";
       dom.peerLibStatus.className = "pill pill-amber";
     }
   }
@@ -430,7 +460,7 @@
     safeSetStorage(STORAGE_NAME_KEY, playerName);
     const mode = getSelectedMode();
     const roomCode = global.TMNNetwork.generateRoomCode(4);
-    const mockDelayMs = Number(dom.lagLobbyInput.value) || 0;
+    const mockDelayMs = debugMode ? (Number(dom.lagLobbyInput.value) || 0) : 0;
 
     showFeedback(dom.lobbyFeedback, "", "");
     setLobbyButtonsDisabled(true);
@@ -510,7 +540,7 @@
           if (burstComplete) {
             appendLocalLog(
               "info",
-              "Clock-Sync fertig: Median RTT=" + formatMs(stats.rttMs) + ", Offset=" + formatSignedMs(stats.offsetMs)
+              "Clock-Sync: RTT=" + formatMs(stats.rttMs) + ", Offset=" + formatSignedMs(stats.offsetMs)
             );
           }
         }
@@ -533,7 +563,7 @@
     const mode = getSelectedMode();
     const roomCode = global.TMNNetwork.sanitizeRoomCode(dom.roomCodeInput.value);
     dom.roomCodeInput.value = roomCode;
-    const mockDelayMs = Number(dom.lagLobbyInput.value) || 0;
+    const mockDelayMs = debugMode ? (Number(dom.lagLobbyInput.value) || 0) : 0;
 
     if (roomCode.length !== 4) {
       showFeedback(dom.lobbyFeedback, "error", "Bitte einen 4-stelligen Raum-Code eingeben.");
@@ -554,7 +584,7 @@
       await openClientSession(roomCode, mode, playerName, mockDelayMs);
       enterRoomView();
       setStatusDot("warn");
-      dom.roomConnPill.textContent = "Warte auf Welcome …";
+      dom.roomConnPill.textContent = "Verbinde…";
       dom.roomConnPill.className = "pill pill-amber";
     } catch (err) {
       currentRole = null;
@@ -573,10 +603,10 @@
     }
     isReconnecting = true;
     reconnectAttempt = 0;
-    dom.roomConnPill.textContent = "Reconnect …";
+    dom.roomConnPill.textContent = "Reconnect…";
     dom.roomConnPill.className = "pill pill-danger";
     setStatusDot("err");
-    appendLocalLog("err", (reason || "Verbindung zum Host verloren.") + " Starte Auto-Reconnect …");
+    appendLocalLog("err", (reason || "Verbindung verloren.") + " Reconnect…");
     updateReconnectBanner();
     scheduleNextReconnect();
   }
@@ -609,14 +639,13 @@
 
     reconnectAttempt += 1;
     dom.btnReconnectNow.disabled = true;
-    dom.reconnectDetail.textContent = "Verbinde mit Raum " + currentRoomCode + " (Versuch " + reconnectAttempt + ") …";
+    dom.reconnectDetail.textContent = "Versuch " + reconnectAttempt + "…";
 
     try {
-      const mockDelayMs = Number(dom.lagRoomInput.value) || 0;
+      const mockDelayMs = debugMode ? (Number(dom.lagRoomInput.value) || 0) : 0;
       await openClientSession(currentRoomCode, currentMode, currentPlayerName, mockDelayMs);
-      // Erfolg wird endgueltig bei WELCOME quittiert
     } catch (err) {
-      appendLocalLog("warn", "Reconnect-Versuch " + reconnectAttempt + " fehlgeschlagen: " + (err.message || err));
+      appendLocalLog("warn", "Reconnect " + reconnectAttempt + " fehlgeschlagen: " + (err.message || err));
       if (isReconnecting) scheduleNextReconnect();
     } finally {
       dom.btnReconnectNow.disabled = false;
@@ -640,13 +669,8 @@
         dom.roomConnPill.textContent = "Verbunden";
         dom.roomConnPill.className = "pill pill-ok";
         setStatusDot("ok");
-        showFeedback(dom.roomFeedback, msg.reconnected ? "ok" : "", msg.reconnected ? "Verbindung wiederhergestellt!" : "");
-        appendLocalLog(
-          "ok",
-          msg.reconnected
-            ? "Reconnect zu Raum " + currentRoomCode + " erfolgreich! Starte Clock-Sync."
-            : "Mit Raum " + currentRoomCode + " verbunden. Initial Clock-Sync gestartet."
-        );
+        showFeedback(dom.roomFeedback, msg.reconnected ? "ok" : "", msg.reconnected ? "Wieder verbunden!" : "");
+        appendLocalLog("ok", "Verbunden mit Raum " + currentRoomCode + ".");
         updateReconnectBanner();
         if (session) session.startClockSync();
         break;
@@ -663,20 +687,24 @@
     }
   }
 
+  function setSettingsPopoverOpen(open) {
+    const isOpen = Boolean(open);
+    dom.settingsPopover.classList.toggle("hidden", !isOpen);
+    dom.btnToggleSettings.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  }
+
   function enterRoomView() {
     dom.viewLobby.classList.add("hidden");
     dom.viewRoom.classList.remove("hidden");
     dom.roomCodeBtn.textContent = currentRoomCode;
-    dom.roomModePill.textContent = currentMode === "mock" ? "Lokal-Mock" : "PeerJS / WebRTC";
+    dom.roomModePill.textContent = currentMode === "mock" ? "Mock" : "PeerJS";
     dom.roomModePill.className = "pill " + (currentMode === "mock" ? "pill-amber" : "pill-ok");
     dom.roomRolePill.textContent = currentRole === "host" ? "Host" : "Client";
-    dom.hostTestOptions.classList.toggle("hidden", currentRole !== "host");
     dom.btnStartGame.classList.toggle("hidden", currentRole !== "host");
     dom.clientWaitHint.classList.toggle("hidden", currentRole === "host");
-    dom.btnSyncNow.classList.toggle("hidden", currentRole === "host");
-    dom.btnSimDisconnect.classList.toggle("hidden", currentRole === "host");
     dom.btnHostToLobby.classList.toggle("hidden", currentRole !== "host");
-    dom.mockSettingsRoom.classList.toggle("hidden", currentMode !== "mock");
+    syncDebugControlsVisibility();
+    setSettingsPopoverOpen(false);
     if (currentRole === "host") {
       dom.optSyncToggle.checked = false;
       dom.optGraceMs.value = "300";
@@ -700,6 +728,7 @@
     resetSyncPointer(false);
     stopUILoop();
     releaseWakeLock();
+    setSettingsPopoverOpen(false);
     if (bannerHideTimer !== null) {
       global.clearTimeout(bannerHideTimer);
       bannerHideTimer = null;
@@ -736,19 +765,18 @@
       const pc = document.createElement("div");
       pc.className = "play-card hand-card is-pending";
       pc.textContent = String(pendingCard);
-      pc.title = "Wird vom Host geprüft …";
       container.appendChild(pc);
     }
     if (!hand || hand.length === 0) {
       if (pendingCard === null || pendingCard === undefined) {
         const empty = document.createElement("span");
         empty.className = "muted small-note";
-        empty.textContent = "Alle deine Karten sind gelegt.";
+        empty.textContent = "Keine Karten mehr.";
         container.appendChild(empty);
       }
       return;
     }
-    hand.forEach(function (card, idx) {
+    hand.forEach((card, idx) => {
       const el = document.createElement("div");
       el.className = "play-card hand-card" + (idx === 0 && !pendingCard ? " is-lowest" : "");
       el.textContent = String(card);
@@ -766,7 +794,7 @@
       return;
     }
     const cls = chipClass || "discard-chip";
-    discarded.forEach(function (d) {
+    discarded.forEach((d) => {
       const chip = document.createElement("span");
       chip.className = cls;
       chip.innerHTML = "<strong>" + escapeHtml(d.card) + "</strong> " + escapeHtml(d.playerName);
@@ -780,7 +808,6 @@
     const prevPhase = latestSnapshot ? latestSnapshot.phase : null;
     latestSnapshot = snapshot;
 
-    // Audio- & Vibrations-Cue genau einmal ausloesen
     if (snapshot.lastCue && snapshot.lastCue.id !== lastHandledCueId) {
       const isInitialSync = (lastHandledCueId === 0 && prevPhase === null);
       lastHandledCueId = snapshot.lastCue.id;
@@ -789,7 +816,6 @@
       }
     }
 
-    // Stapel-Wechsel-Schutz beim Hold-to-Arm
     if (snapshot.phase === "PLAYING" && armActive && snapshot.pileVersion !== armStartPileVersion) {
       armSuppressedByPile = true;
       triggerFeedbackCue("cancel");
@@ -807,7 +833,9 @@
     dom.roomSlowMoPill.classList.toggle("hidden", !isSlowMo);
     dom.roomPcSyncPill.classList.toggle("hidden", !isPcSync);
     dom.pileSlowMoBadge.classList.toggle("hidden", !isSlowMo);
-    dom.diagGraceLabel.innerHTML = "Grace: <code>" + snapshot.options.gracePeriodMs + " ms</code>";
+    if (debugMode) {
+      dom.diagGraceLabel.innerHTML = "Grace: <code>" + snapshot.options.gracePeriodMs + " ms</code>";
+    }
     dom.btnHostToLobby.classList.toggle("hidden", currentRole !== "host" || snapshot.phase === "LOBBY");
 
     const inLobby = snapshot.phase === "LOBBY";
@@ -829,15 +857,15 @@
   }
 
   function renderLobby(snapshot) {
-    const connectedCount = snapshot.players.filter(function (p) { return p.connected; }).length;
+    const connectedCount = snapshot.players.filter((p) => p.connected).length;
     dom.lobbyPlayerCount.textContent = String(connectedCount);
 
     const cfg = global.TMNHost.GAME_CONFIGS[connectedCount];
     if (cfg) {
-      dom.lobbyConfigPill.textContent = "Ziel Lvl " + cfg.targetLevel + " · " + cfg.lives + " Leben · " + cfg.stars + " ★";
+      dom.lobbyConfigPill.textContent = "Lvl " + cfg.targetLevel + " · " + cfg.lives + " ♥ · " + cfg.stars + " ★";
       dom.lobbyConfigPill.className = "pill pill-ok";
     } else {
-      dom.lobbyConfigPill.textContent = "Mind. 2 Spieler nötig";
+      dom.lobbyConfigPill.textContent = "Mind. 2 Spieler";
       dom.lobbyConfigPill.className = "pill pill-muted";
     }
 
@@ -849,7 +877,7 @@
     }
 
     dom.lobbyPlayersGrid.innerHTML = "";
-    snapshot.players.forEach(function (p) {
+    snapshot.players.forEach((p) => {
       const card = document.createElement("article");
       card.className = "player-card" + (!p.connected ? " is-offline" : "");
       const isMe = p.id === myPlayerId;
@@ -862,7 +890,7 @@
           '<div class="player-name">' + escapeHtml(p.name) + " " + badges.join(" ") + '</div>' +
           (p.connected ? '<span class="pill pill-ok">Online</span>' : '<span class="pill pill-danger">Offline</span>') +
         '</div>' +
-        '<div class="player-metrics">' +
+        '<div class="player-metrics debug-only">' +
           '<div>Ping: <strong>' + escapeHtml(p.isHost ? "0 ms" : formatMs(p.rttMs)) + '</strong></div>' +
           '<div>Offset: <strong>' + escapeHtml(p.isHost ? "0 ms" : formatSignedMs(p.offsetMs)) + '</strong></div>' +
         '</div>';
@@ -871,15 +899,15 @@
   }
 
   function renderGame(snapshot) {
-    dom.hudLevel.textContent = snapshot.level + " / " + snapshot.targetLevel;
-    dom.hudLives.textContent = "♥ " + snapshot.lives + " / " + snapshot.maxLives;
-    dom.hudStars.textContent = "★ " + snapshot.stars + " / " + snapshot.maxStars;
+    dom.hudLevel.textContent = snapshot.level + "/" + snapshot.targetLevel;
+    dom.hudLives.textContent = "♥ " + snapshot.lives;
+    dom.hudStars.textContent = "★ " + snapshot.stars;
     dom.hudCardsLeft.textContent = String(snapshot.remainingCards);
 
     const voterSet = new Set(snapshot.shurikenVote ? snapshot.shurikenVote.voters : []);
 
     dom.gamePlayersGrid.innerHTML = "";
-    snapshot.players.forEach(function (p) {
+    snapshot.players.forEach((p) => {
       const tile = document.createElement("div");
       const showReady = snapshot.phase === "SYNC_READY" && p.connected && p.readyHeld;
       const showArmed = snapshot.phase === "PLAYING" && p.connected && p.armed;
@@ -891,16 +919,15 @@
         (showVoted && !showArmed ? " is-voted" : "");
 
       const isMe = p.id === myPlayerId;
-      let flagText = "Wartet";
+      let flagText = "Bereit";
       if (!p.connected) {
         flagText = "GETRENNT";
       } else if (snapshot.phase === "SYNC_READY") {
-        flagText = p.readyHeld ? "Hand drauf" : "Noch offen";
+        flagText = p.readyHeld ? "Hand drauf" : "Offen";
       } else if (snapshot.phase === "PLAYING") {
         if (p.armed) flagText = "FINGER DRAUF";
-        else if (showVoted) flagText = "★ Zugestimmt";
+        else if (showVoted) flagText = "★ OK";
         else if (p.cardCount === 0) flagText = "Fertig";
-        else flagText = "Bereit";
       } else {
         flagText = p.cardCount + " K.";
       }
@@ -908,21 +935,20 @@
       tile.innerHTML =
         '<div class="gp-head">' +
           '<span class="gp-name">' + escapeHtml(p.name) + (isMe ? " (Du)" : "") + '</span>' +
-          '<span class="pill pill-muted">' + p.cardCount + ' K.</span>' +
+          '<span class="pill pill-muted">' + p.cardCount + '</span>' +
         '</div>' +
-        '<div class="gp-sub">' +
+        '<div class="gp-sub debug-only">' +
           '<span>' + escapeHtml(p.isHost ? "Host" : formatMs(p.rttMs)) + '</span>' +
           '<span>' + escapeHtml(p.isHost ? "Ref" : formatSignedMs(p.offsetMs)) + '</span>' +
         '</div>' +
         '<div class="gp-flag">' + flagText + '</div>';
 
-      // Host kann dauerhaft getrennte Spieler manuell entfernen
       if (currentRole === "host" && !p.isHost && !p.connected) {
         const kickBtn = document.createElement("button");
         kickBtn.type = "button";
         kickBtn.className = "btn btn-danger btn-xs";
         kickBtn.textContent = "Entfernen";
-        kickBtn.addEventListener("click", function () {
+        kickBtn.addEventListener("click", () => {
           if (host) host.removeOfflinePlayer(p.id);
         });
         tile.appendChild(kickBtn);
@@ -942,32 +968,31 @@
     const myPending = snapshot.you ? snapshot.you.pendingCard : null;
 
     if (snapshot.phase === "SYNC_READY") {
-      dom.syncTitle.textContent = "Level " + snapshot.level + " – Synchronisieren";
+      dom.syncTitle.textContent = "Level " + snapshot.level + " – Sync";
       const isToggle = snapshot.options.syncToggleMode;
-      dom.syncModePill.textContent = isToggle ? "Klick-Einrasten (PC-Test)" : "Hold-to-Sync (1,0 s)";
+      dom.syncModePill.textContent = isToggle ? "Klick-Sync" : "Hold-to-Sync";
       dom.syncInstructions.textContent = isToggle
-        ? "PC-Test aktiv: In jedem Tab einmal klicken zum Einrasten. Sobald alle eingerastet sind, startet das Level nach 1,0 s."
-        : "Schaut euch eure Karten an (keine Absprache!). Dann legen alle gleichzeitig den Finger auf das Feld und halten 1 Sekunde gedrückt.";
+        ? "PC-Test aktiv: In jedem Tab einmal klicken."
+        : "Keine Absprache. Alle halten 1 s gedrückt.";
       renderHandCards(dom.syncHandCards, myHand, null);
       renderSyncPadUI(snapshot);
     } else if (snapshot.phase === "PLAYING") {
-      dom.pileCountPill.textContent = snapshot.pile.length + " gespielt";
+      dom.pileCountPill.textContent = snapshot.pile.length + " gelegt";
       if (snapshot.pile.length > 0) {
         const top = snapshot.pile[snapshot.pile.length - 1];
         dom.pileTopCard.textContent = String(top.card);
         dom.pileTopCard.classList.remove("is-empty");
         dom.pileHistory.innerHTML = "";
-        snapshot.pile.slice(-12).forEach(function (item) {
+        snapshot.pile.slice(-6).forEach((item) => {
           const mc = document.createElement("span");
           mc.className = "mini-card";
           mc.textContent = String(item.card);
-          mc.title = item.playerName;
           dom.pileHistory.appendChild(mc);
         });
       } else {
         dom.pileTopCard.textContent = "--";
         dom.pileTopCard.classList.add("is-empty");
-        dom.pileHistory.innerHTML = '<span class="muted small-note">Noch keine Karte gelegt</span>';
+        dom.pileHistory.innerHTML = '<span class="muted small-note">Leer</span>';
       }
 
       renderShurikenBar(snapshot);
@@ -976,58 +1001,53 @@
       renderArmPadUI();
     } else if (snapshot.phase === "SHURIKEN_RESOLVE" && snapshot.lastShuriken) {
       const s = snapshot.lastShuriken;
-      dom.shurikenResolveSummary.textContent = "Einstimmig angenommen (Vorschlag: " + s.proposerName +
-        "). Jeder Spieler hat seine niedrigste Karte offen abgelegt.";
+      dom.shurikenResolveSummary.textContent = "Einstimmig (" + s.proposerName + ").";
       renderDiscardList(dom.shurikenDiscardedList, s.discarded, "shuriken-chip");
-      dom.shurikenResolveMeta.textContent = "Verbleibende Wurfsterne: " + s.starsLeft + " / " + snapshot.maxStars +
-        " · Noch offene Karten im Level: " + s.remainingCards;
+      dom.shurikenResolveMeta.textContent = "Sterne: " + s.starsLeft + "/" + snapshot.maxStars +
+        " · Offen: " + s.remainingCards;
       dom.btnShurikenContinue.textContent = s.remainingCards === 0 ? "Level abschließen" : "Weiter";
       dom.btnShurikenContinue.classList.toggle("hidden", currentRole !== "host");
       dom.shurikenWaitHint.classList.toggle("hidden", currentRole === "host");
     } else if (snapshot.phase === "MISTAKE_PAUSE" && snapshot.lastMistake) {
       const m = snapshot.lastMistake;
-      dom.mistakeSummary.textContent = m.playedByName + " spielte " + m.playedCard +
-        ", obwohl noch niedrigere Karten im Spiel waren.";
-      if (m.alsoSorted && m.alsoSorted.length > 1) {
-        dom.mistakeExtra.textContent = "Im Grace-Puffer lagen gleichzeitig: " + m.alsoSorted.join(" → ") +
-          " (Stapel davor: " + m.prevPileTop + ").";
+      dom.mistakeSummary.textContent = m.playedByName + " spielte " + m.playedCard + ".";
+      if (debugMode && m.alsoSorted && m.alsoSorted.length > 1) {
+        dom.mistakeExtra.textContent = "Grace: " + m.alsoSorted.join(" → ") + " (vorher: " + m.prevPileTop + ")";
         dom.mistakeExtra.classList.remove("hidden");
       } else {
         dom.mistakeExtra.classList.add("hidden");
       }
       dom.mistakePlayedCard.textContent = String(m.playedCard);
       renderDiscardList(dom.mistakeDiscardedList, m.discarded, "discard-chip");
-      dom.mistakeLivesLeft.textContent = "Verbleibende Leben: " + m.livesLeft + " / " + snapshot.maxLives;
+      dom.mistakeLivesLeft.textContent = "Leben: " + m.livesLeft + "/" + snapshot.maxLives;
       dom.btnMistakeContinue.classList.toggle("hidden", currentRole !== "host");
       dom.mistakeWaitHint.classList.toggle("hidden", currentRole === "host");
     } else if (snapshot.phase === "LEVEL_CLEAR" && snapshot.lastReward) {
       dom.clearTitle.textContent = "Level " + snapshot.lastReward.completedLevel + " geschafft!";
       dom.clearReward.textContent = snapshot.lastReward.text;
-      dom.clearMeta.textContent = "Leben: " + snapshot.lives + "/" + snapshot.maxLives +
-        " · Wurfsterne: " + snapshot.stars + "/" + snapshot.maxStars +
-        " · Grace-Saves: " + snapshot.stats.graceSaves;
-      dom.btnNextLevel.textContent = "Level " + (snapshot.lastReward.completedLevel + 1) + " starten";
+      dom.clearMeta.textContent = "♥ " + snapshot.lives + "/" + snapshot.maxLives +
+        " · ★ " + snapshot.stars + "/" + snapshot.maxStars;
+      dom.btnNextLevel.textContent = "Level " + (snapshot.lastReward.completedLevel + 1);
       dom.btnNextLevel.classList.toggle("hidden", currentRole !== "host");
       dom.clearWaitHint.classList.toggle("hidden", currentRole === "host");
     } else if (snapshot.phase === "VICTORY" || snapshot.phase === "GAME_OVER") {
       const won = snapshot.phase === "VICTORY";
       dom.panelEnd.className = "panel stage-card " + (won ? "victory-panel" : "gameover-panel");
-      dom.endTitle.textContent = won ? "Sieg! Alle Level gemeistert!" : "Game Over – Keine Leben mehr";
+      dom.endTitle.textContent = won ? "Sieg!" : "Game Over";
       dom.endSubtitle.textContent = won
-        ? "Teamleistung über alle " + snapshot.targetLevel + " Level hinweg!"
-        : "Ausgeschieden in Level " + snapshot.level + " von " + snapshot.targetLevel + ".";
+        ? "Alle " + snapshot.targetLevel + " Level geschafft."
+        : "Aus in Level " + snapshot.level + "/" + snapshot.targetLevel + ".";
 
       if (!won && snapshot.lastMistake) {
         dom.endMistakeBox.classList.remove("hidden");
-        dom.endMistakeText.textContent = snapshot.lastMistake.playedByName +
-          " spielte " + snapshot.lastMistake.playedCard + " – abgeworfene Karten:";
+        dom.endMistakeText.textContent = snapshot.lastMistake.playedByName + " spielte " + mCard(snapshot.lastMistake) + ":";
         renderDiscardList(dom.endMistakeDiscarded, snapshot.lastMistake.discarded, "discard-chip");
       } else {
         dom.endMistakeBox.classList.add("hidden");
       }
 
-      dom.endStatLevel.textContent = snapshot.level + " / " + snapshot.targetLevel;
-      dom.endStatLives.textContent = snapshot.lives + " / " + snapshot.maxLives;
+      dom.endStatLevel.textContent = snapshot.level + "/" + snapshot.targetLevel;
+      dom.endStatLives.textContent = snapshot.lives + "/" + snapshot.maxLives;
       dom.endStatMistakes.textContent = String(snapshot.stats.mistakes);
       dom.endStatSaves.textContent = String(snapshot.stats.graceSaves);
 
@@ -1036,10 +1056,14 @@
     }
   }
 
+  function mCard(mistake) {
+    return mistake && mistake.playedCard !== undefined ? String(mistake.playedCard) : "--";
+  }
+
   function renderShurikenBar(snapshot) {
     const vote = snapshot.shurikenVote;
     const totalPlayers = snapshot.players.length;
-    const anyOffline = snapshot.players.some(function (p) { return !p.connected; });
+    const anyOffline = snapshot.players.some((p) => !p.connected);
 
     if (vote) {
       dom.shurikenIdle.classList.add("hidden");
@@ -1047,17 +1071,13 @@
 
       const myVoted = vote.voters.indexOf(myPlayerId) !== -1;
       const isProposer = vote.proposerId === myPlayerId;
-      dom.shurikenVoteTitle.textContent = vote.proposerName + " schlägt Wurfstern vor";
-      dom.shurikenVoteCount.textContent = vote.voters.length + " / " + totalPlayers;
-      dom.shurikenVoteSub.textContent = anyOffline
-        ? "Warte auf Reconnect getrennter Spieler für Einstimmigkeit."
-        : (myVoted
-            ? "Du hast zugestimmt – warte auf die übrigen Mitspieler …"
-            : "Stimme zu, damit alle ihre niedrigste Karte offen ablegen.");
+      dom.shurikenVoteTitle.textContent = vote.proposerName + " – Wurfstern";
+      dom.shurikenVoteCount.textContent = vote.voters.length + "/" + totalPlayers;
+      dom.shurikenVoteSub.textContent = anyOffline ? "Warte auf Reconnect." : "Einstimmig nötig.";
 
       dom.btnShurikenYes.disabled = myVoted;
-      dom.btnShurikenYes.textContent = myVoted ? "Zugestimmt ✓" : "Zustimmen (★)";
-      dom.btnShurikenNo.textContent = isProposer ? "Zurückziehen" : "Ablehnen";
+      dom.btnShurikenYes.textContent = myVoted ? "OK ✓" : "Zustimmen (★)";
+      dom.btnShurikenNo.textContent = isProposer ? "Zurück" : "Nein";
     } else {
       dom.shurikenVoteBox.classList.add("hidden");
       dom.shurikenIdle.classList.remove("hidden");
@@ -1065,23 +1085,20 @@
       const canPropose = snapshot.stars > 0 && snapshot.remainingCards > 0 && !anyOffline;
       dom.btnProposeShuriken.disabled = !canPropose;
       dom.btnProposeShuriken.textContent = snapshot.stars > 0
-        ? "Wurfstern vorschlagen (" + snapshot.stars + " ★)"
-        : "Keine Wurfsterne";
-      dom.shurikenIdleSub.textContent = snapshot.stars > 0
-        ? "Einstimmige Abstimmung: Alle legen ihre niedrigste Karte offen ab."
-        : "Nächster Wurfstern nach Level 2, 5 oder 8.";
+        ? "Wurfstern (" + snapshot.stars + " ★)"
+        : "0 ★";
     }
   }
 
   function updateSyncStatsUI() {
-    if (!session) return;
+    if (!debugMode || !session) return;
     const stats = session.getSyncStats();
-    dom.statRtt.textContent = currentRole === "host" ? "0 ms (Host)" : formatMs(stats.rttMs);
-    dom.diagSummaryRtt.textContent = currentRole === "host" ? "Host · 0 ms" : formatMs(stats.rttMs);
-    dom.statOffset.textContent = currentRole === "host" ? "0 ms (Ref)" : formatSignedMs(stats.offsetMs);
-    dom.statSamples.textContent = stats.sampleCount + " / " + stats.targetSamples;
+    dom.statRtt.textContent = currentRole === "host" ? "0 ms" : formatMs(stats.rttMs);
+    dom.diagSummaryRtt.textContent = currentRole === "host" ? "Host" : formatMs(stats.rttMs);
+    dom.statOffset.textContent = currentRole === "host" ? "0 ms" : formatSignedMs(stats.offsetMs);
+    dom.statSamples.textContent = stats.sampleCount + "/" + stats.targetSamples;
     if (currentRole === "host") {
-      dom.statNextSync.textContent = "Referenz";
+      dom.statNextSync.textContent = "Ref";
     } else if (stats.nextSyncAt) {
       const rem = Math.max(0, Math.ceil((stats.nextSyncAt - Date.now()) / 1000));
       dom.statNextSync.textContent = rem + " s";
@@ -1103,13 +1120,16 @@
 
   function startUILoop() {
     stopUILoop();
-    uiTimerId = global.setInterval(function () {
-      const localNow = Date.now();
-      dom.clockLocal.textContent = formatClock(localNow);
-      dom.clockEstHost.textContent = formatClock(session ? session.getEstimatedHostNow() : localNow);
-      updateSyncStatsUI();
+    const intervalMs = debugMode ? 60 : 100;
+    uiTimerId = global.setInterval(() => {
       updateSyncProgressBar();
-    }, 60);
+      if (debugMode) {
+        const localNow = Date.now();
+        dom.clockLocal.textContent = formatClock(localNow);
+        dom.clockEstHost.textContent = formatClock(session ? session.getEstimatedHostNow() : localNow);
+        updateSyncStatsUI();
+      }
+    }, intervalMs);
   }
 
   function stopUILoop() {
@@ -1132,9 +1152,9 @@
   }
 
   function renderSyncPadUI(snapshot) {
-    const readyCount = snapshot.players.filter(function (p) { return p.connected && p.readyHeld; }).length;
+    const readyCount = snapshot.players.filter((p) => p.connected && p.readyHeld).length;
     const total = snapshot.players.length;
-    const me = snapshot.players.find(function (p) { return p.id === myPlayerId; });
+    const me = snapshot.players.find((p) => p.id === myPlayerId);
     const myReady = Boolean(me && me.readyHeld);
     const isToggle = snapshot.options.syncToggleMode;
 
@@ -1143,13 +1163,13 @@
       dom.syncPad.classList.add("is-ready");
       dom.syncPad.setAttribute("aria-pressed", "true");
       dom.syncPadTitle.textContent = snapshot.syncHoldStartedAt
-        ? "Alle bereit – Fokus! Level startet …"
-        : (isToggle ? "Eingerastet (Klick hebt auf)" : "Hand liegt auf – weiter halten!");
+        ? "Startet…"
+        : (isToggle ? "Eingerastet" : "Halten…");
     } else {
       dom.syncPad.setAttribute("aria-pressed", "false");
-      dom.syncPadTitle.textContent = isToggle ? "Klicken zum Einrasten (Bereit)" : "Hand auflegen & halten";
+      dom.syncPadTitle.textContent = isToggle ? "Klicken (Bereit)" : "Hand auflegen & halten";
     }
-    dom.syncPadSub.textContent = "Bereit: " + readyCount + " / " + total;
+    dom.syncPadSub.textContent = "Bereit: " + readyCount + "/" + total;
   }
 
   function resetSyncPointer(sendRelease) {
@@ -1163,16 +1183,16 @@
 
   function bindSyncPadEvents() {
     const pad = dom.syncPad;
-    pad.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    pad.addEventListener("contextmenu", (e) => e.preventDefault());
 
-    pad.addEventListener("pointerdown", function (e) {
+    pad.addEventListener("pointerdown", (e) => {
       ensureAudioContext();
       if (!latestSnapshot || latestSnapshot.phase !== "SYNC_READY") return;
       if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
       e.preventDefault();
 
       if (latestSnapshot.options.syncToggleMode) {
-        const me = latestSnapshot.players.find(function (p) { return p.id === myPlayerId; });
+        const me = latestSnapshot.players.find((p) => p.id === myPlayerId);
         const nextVal = !(me && me.readyHeld);
         if (nextVal) triggerFeedbackCue("arm");
         sendReadyHold(nextVal);
@@ -1199,7 +1219,7 @@
   }
 
   /* ------------------------------
-   * PLAYING Pad (Hold-to-Arm inkl. deutlichem Abbruch-Feedback)
+   * PLAYING Pad (Hold-to-Arm)
    * ------------------------------ */
   function isPointInsideEl(el, clientX, clientY) {
     const rect = el.getBoundingClientRect();
@@ -1231,10 +1251,10 @@
   }
 
   function triggerAbortFeedback(reasonText) {
-    armAbortFlashUntil = Date.now() + 950;
-    armAbortFlashReason = reasonText || "Zug abgebrochen – Karte bleibt auf der Hand";
+    armAbortFlashUntil = Date.now() + 900;
+    armAbortFlashReason = reasonText || "Abgebrochen";
     triggerFeedbackCue("cancel");
-    showLocalGameBanner("cancel", armAbortFlashReason, 1400);
+    showLocalGameBanner("cancel", armAbortFlashReason, 1300);
     renderArmPadUI();
 
     if (armAbortFlashTimer !== null) global.clearTimeout(armAbortFlashTimer);
@@ -1242,7 +1262,7 @@
       armAbortFlashTimer = null;
       armAbortFlashUntil = 0;
       renderArmPadUI();
-    }, 980);
+    }, 930);
   }
 
   function renderArmPadUI() {
@@ -1255,8 +1275,8 @@
     if (myPending !== null && myPending !== undefined) {
       pad.classList.add("is-disabled");
       pad.setAttribute("aria-pressed", "false");
-      dom.armPadTitle.textContent = "Karte " + myPending + " wird geprüft …";
-      dom.armPadSub.textContent = "Grace-Period läuft";
+      dom.armPadTitle.textContent = "Prüfe " + myPending + "…";
+      dom.armPadSub.textContent = "Grace-Period";
       return;
     }
 
@@ -1264,37 +1284,37 @@
       pad.classList.add("is-disabled");
       pad.setAttribute("aria-pressed", "false");
       dom.armPadTitle.textContent = "Keine Karten mehr";
-      dom.armPadSub.textContent = "Warte auf das Team";
+      dom.armPadSub.textContent = "Warte aufs Team";
       return;
     }
 
     if (!armActive && Date.now() < armAbortFlashUntil) {
       pad.classList.add("is-abort-flash");
       pad.setAttribute("aria-pressed", "false");
-      dom.armPadTitle.textContent = "ABGEBROCHEN – " + lowest + " bleibt auf der Hand";
+      dom.armPadTitle.textContent = "ABGEBROCHEN – " + lowest;
       dom.armPadSub.textContent = armAbortFlashReason;
       return;
     }
 
     if (!armActive) {
       pad.setAttribute("aria-pressed", "false");
-      dom.armPadTitle.textContent = "Niedrigste Karte spielen (" + lowest + ")";
+      dom.armPadTitle.textContent = "Spielen (" + lowest + ")";
       dom.armPadSub.textContent = "Halten = Finger drauf · Loslassen = Legen";
     } else if (armSuppressedByPile) {
       pad.classList.add("is-cancel");
       pad.setAttribute("aria-pressed", "true");
-      dom.armPadTitle.textContent = "Stapel aktualisiert – loslassen";
-      dom.armPadSub.textContent = "Sicherheits-Abbruch (neu auflegen für " + lowest + ")";
+      dom.armPadTitle.textContent = "Stapel geändert – loslassen";
+      dom.armPadSub.textContent = "Neu auflegen für " + lowest;
     } else if (armInside) {
       pad.classList.add("is-armed");
       pad.setAttribute("aria-pressed", "true");
-      dom.armPadTitle.textContent = "ARMED – Loslassen legt die " + lowest;
-      dom.armPadSub.textContent = "ARM_STATE: true | Wegziehen = Abbruch";
+      dom.armPadTitle.textContent = "Loslassen legt " + lowest;
+      dom.armPadSub.textContent = "Wegziehen = Abbruch";
     } else {
       pad.classList.add("is-cancel");
       pad.setAttribute("aria-pressed", "true");
-      dom.armPadTitle.textContent = "Außerhalb – Loslassen bricht ab";
-      dom.armPadSub.textContent = "Zurückziehen zum Ablegen der " + lowest;
+      dom.armPadTitle.textContent = "Außerhalb – bricht ab";
+      dom.armPadSub.textContent = "Zurückziehen für " + lowest;
     }
   }
 
@@ -1313,9 +1333,9 @@
 
   function bindArmPadEvents() {
     const pad = dom.armPad;
-    pad.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    pad.addEventListener("contextmenu", (e) => e.preventDefault());
 
-    pad.addEventListener("pointerdown", function (e) {
+    pad.addEventListener("pointerdown", (e) => {
       ensureAudioContext();
       if (!latestSnapshot || latestSnapshot.phase !== "PLAYING") return;
       if (getMyLowestCard() === null) return;
@@ -1335,7 +1355,7 @@
       sendArmState(true);
     });
 
-    pad.addEventListener("pointermove", function (e) {
+    pad.addEventListener("pointermove", (e) => {
       if (e.pointerId !== armPointerId || !armActive) return;
       const nowInside = isPointInsideEl(pad, e.clientX, e.clientY);
       if (nowInside !== armInside) {
@@ -1344,7 +1364,7 @@
       }
     });
 
-    pad.addEventListener("pointerup", function (e) {
+    pad.addEventListener("pointerup", (e) => {
       if (e.pointerId !== armPointerId) return;
       const inside = isPointInsideEl(pad, e.clientX, e.clientY);
       const suppressed = armSuppressedByPile;
@@ -1360,40 +1380,38 @@
         sendPlayCard(cardToPlay);
       } else {
         sendArmState(false);
-        const reason = suppressed
-          ? "Stapel-Wechsel-Schutz: Karte blieb auf der Hand"
-          : "Abgebrochen (außerhalb losgelassen) – Karte bleibt auf der Hand";
+        const reason = suppressed ? "Stapel-Schutz" : "Abgebrochen";
         triggerAbortFeedback(reason);
       }
     });
 
-    pad.addEventListener("pointercancel", function (e) {
+    pad.addEventListener("pointercancel", (e) => {
       if (e.pointerId !== armPointerId) return;
-      resetArmPointer(true, "Eingabe unterbrochen – Karte bleibt auf der Hand");
+      resetArmPointer(true, "Unterbrochen");
     });
 
-    pad.addEventListener("lostpointercapture", function (e) {
+    pad.addEventListener("lostpointercapture", (e) => {
       if (e.pointerId !== armPointerId) return;
-      resetArmPointer(true, "Fokus verloren – Karte bleibt auf der Hand");
+      resetArmPointer(true, "Fokus verloren");
     });
 
-    global.addEventListener("blur", function () {
-      if (armActive) resetArmPointer(true, "Tab gewechselt – Zug abgebrochen");
+    global.addEventListener("blur", () => {
+      if (armActive) resetArmPointer(true, "Tab gewechselt");
       if (syncPointerId !== null) resetSyncPointer(true);
     });
-    document.addEventListener("visibilitychange", function () {
+
+    document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
-        if (armActive) resetArmPointer(true, "Tab im Hintergrund – Zug abgebrochen");
+        if (armActive) resetArmPointer(true, "Im Hintergrund");
         if (syncPointerId !== null) resetSyncPointer(true);
       } else if (wakeLockWanted && currentRole !== null) {
-        // Wake Lock nach Rueckkehr in den Tab automatisch wieder anfordern
         requestWakeLock(true);
       }
     });
   }
 
   /* ------------------------------
-   * Screen Wake Lock (Auto + Manueller Toggle)
+   * Screen Wake Lock
    * ------------------------------ */
   function updateWakeLockButtonUI() {
     if (!("wakeLock" in navigator)) {
@@ -1413,9 +1431,7 @@
   async function requestWakeLock(silent) {
     if (!("wakeLock" in navigator)) {
       updateWakeLockButtonUI();
-      if (!silent) {
-        showFeedback(dom.roomFeedback, "warn", "Screen Wake Lock wird hier nicht unterstützt (erfordert HTTPS oder localhost).");
-      }
+      if (!silent) showFeedback(dom.roomFeedback, "warn", "Wake Lock nicht verfügbar.");
       return;
     }
     if (wakeLockSentinel) {
@@ -1424,16 +1440,14 @@
     }
     try {
       wakeLockSentinel = await navigator.wakeLock.request("screen");
-      wakeLockSentinel.addEventListener("release", function () {
+      wakeLockSentinel.addEventListener("release", () => {
         wakeLockSentinel = null;
         updateWakeLockButtonUI();
       });
       updateWakeLockButtonUI();
     } catch (_err) {
       updateWakeLockButtonUI();
-      if (!silent) {
-        showFeedback(dom.roomFeedback, "warn", "Wake Lock konnte nicht aktiviert werden.");
-      }
+      if (!silent) showFeedback(dom.roomFeedback, "warn", "Wake Lock fehlgeschlagen.");
     }
   }
 
@@ -1463,7 +1477,7 @@
         return;
       }
     } catch (_err) { /* fallback */ }
-    showFeedback(dom.roomFeedback, "info", "Bitte manuell kopieren: " + text);
+    showFeedback(dom.roomFeedback, "info", "Kopieren: " + text);
   }
 
   /* ------------------------------
@@ -1498,9 +1512,12 @@
     dom.roomSlowMoPill = $("room-slowmo-pill");
     dom.roomPcSyncPill = $("room-pcsync-pill");
     dom.btnCopyLink = $("btn-copy-link");
+    dom.btnToggleSettings = $("btn-toggle-settings");
+    dom.settingsPopover = $("settings-popover");
     dom.btnToggleSound = $("btn-toggle-sound");
     dom.btnToggleVib = $("btn-toggle-vib");
     dom.btnWakeLock = $("btn-wake-lock");
+    dom.btnToggleDebug = $("btn-toggle-debug");
     dom.btnLeave = $("btn-leave-room");
     dom.roomFeedback = $("room-feedback");
 
@@ -1544,7 +1561,6 @@
     dom.pileTopCard = $("pile-top-card");
     dom.pileHistory = $("pile-history");
     dom.shurikenIdle = $("shuriken-idle");
-    dom.shurikenIdleSub = $("shuriken-idle-sub");
     dom.btnProposeShuriken = $("btn-propose-shuriken");
     dom.shurikenVoteBox = $("shuriken-vote-box");
     dom.shurikenVoteTitle = $("shuriken-vote-title");
@@ -1610,7 +1626,7 @@
     dom.diagGraceLabel = $("diag-grace-label");
     dom.eventLog = $("event-log");
 
-    // Gespeicherte Einstellungen laden
+    // Einstellungen laden
     dom.playerName.value = safeGetStorage(STORAGE_NAME_KEY, "");
     const savedMode = safeGetStorage(STORAGE_MODE_KEY, "peerjs");
     setSelectedMode(savedMode === "mock" ? "mock" : "peerjs");
@@ -1625,17 +1641,22 @@
     if (paramRoom) dom.roomCodeInput.value = paramRoom;
     if (paramMode === "mock" || paramMode === "peerjs") setSelectedMode(paramMode);
 
+    const paramDebug = params.get("debug");
+    const savedDebug = safeGetStorage(STORAGE_DEBUG_KEY, "0") === "1";
+    const initialDebug = paramDebug === "1" ? true : (paramDebug === "0" ? false : savedDebug);
+    applyDebugMode(initialDebug, paramDebug === "1" || paramDebug === "0");
+
     updatePeerLibBadge();
 
-    document.querySelectorAll('input[name="transport-mode"]').forEach(function (el) {
+    document.querySelectorAll('input[name="transport-mode"]').forEach((el) => {
       el.addEventListener("change", updateModeUI);
     });
-    dom.lagLobbyInput.addEventListener("input", function (e) { syncLagSliders(e.target.value); });
-    dom.lagRoomInput.addEventListener("input", function (e) { syncLagSliders(e.target.value); });
-    dom.roomCodeInput.addEventListener("input", function (e) {
+    dom.lagLobbyInput.addEventListener("input", (e) => syncLagSliders(e.target.value));
+    dom.lagRoomInput.addEventListener("input", (e) => syncLagSliders(e.target.value));
+    dom.roomCodeInput.addEventListener("input", (e) => {
       e.target.value = global.TMNNetwork.sanitizeRoomCode(e.target.value);
     });
-    dom.roomCodeInput.addEventListener("keydown", function (e) {
+    dom.roomCodeInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") joinRoom();
     });
 
@@ -1643,21 +1664,30 @@
     dom.btnJoin.addEventListener("click", joinRoom);
     dom.btnLeave.addEventListener("click", leaveRoom);
 
-    dom.btnToggleSound.addEventListener("click", function () {
+    dom.btnToggleSettings.addEventListener("click", () => {
+      const isHidden = dom.settingsPopover.classList.contains("hidden");
+      setSettingsPopoverOpen(isHidden);
+    });
+
+    dom.btnToggleSound.addEventListener("click", () => {
       soundEnabled = !soundEnabled;
       safeSetStorage(STORAGE_SOUND_KEY, soundEnabled ? "1" : "0");
       updateFeedbackButtonsUI();
       if (soundEnabled) playSoundCue("play");
     });
 
-    dom.btnToggleVib.addEventListener("click", function () {
+    dom.btnToggleVib.addEventListener("click", () => {
       vibEnabled = !vibEnabled;
       safeSetStorage(STORAGE_VIB_KEY, vibEnabled ? "1" : "0");
       updateFeedbackButtonsUI();
       if (vibEnabled) playVibCue("arm");
     });
 
-    dom.btnReconnectNow.addEventListener("click", function () {
+    dom.btnToggleDebug.addEventListener("click", () => {
+      applyDebugMode(!debugMode, true);
+    });
+
+    dom.btnReconnectNow.addEventListener("click", () => {
       if (currentRole === "client" && isReconnecting) {
         reconnectAttempt = Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1);
         attemptClientReconnect();
@@ -1667,18 +1697,18 @@
     });
     dom.btnReconnectLeave.addEventListener("click", leaveRoom);
 
-    dom.optSyncToggle.addEventListener("change", function (e) {
+    dom.optSyncToggle.addEventListener("change", (e) => {
       if (host) host.setOptions({ syncToggleMode: e.target.checked });
     });
-    dom.optGraceMs.addEventListener("change", function (e) {
+    dom.optGraceMs.addEventListener("change", (e) => {
       if (host) host.setOptions({ gracePeriodMs: Number(e.target.value) });
     });
 
-    dom.btnStartGame.addEventListener("click", function () {
+    dom.btnStartGame.addEventListener("click", () => {
       ensureAudioContext();
       if (host) host.startNewGame();
     });
-    dom.btnProposeShuriken.addEventListener("click", function () {
+    dom.btnProposeShuriken.addEventListener("click", () => {
       ensureAudioContext();
       if (currentRole === "host" && host) {
         host.proposeHostShuriken();
@@ -1686,7 +1716,7 @@
         session.sendToHost({ type: "SHURIKEN_PROPOSE" });
       }
     });
-    dom.btnShurikenYes.addEventListener("click", function () {
+    dom.btnShurikenYes.addEventListener("click", () => {
       ensureAudioContext();
       if (currentRole === "host" && host) {
         host.voteHostShuriken(true);
@@ -1694,7 +1724,7 @@
         session.sendToHost({ type: "SHURIKEN_VOTE", approve: true });
       }
     });
-    dom.btnShurikenNo.addEventListener("click", function () {
+    dom.btnShurikenNo.addEventListener("click", () => {
       ensureAudioContext();
       if (currentRole === "host" && host) {
         host.voteHostShuriken(false);
@@ -1702,64 +1732,64 @@
         session.sendToHost({ type: "SHURIKEN_VOTE", approve: false });
       }
     });
-    dom.btnShurikenContinue.addEventListener("click", function () {
+    dom.btnShurikenContinue.addEventListener("click", () => {
       if (host) host.continueAfterShuriken();
     });
-    dom.btnMistakeContinue.addEventListener("click", function () {
+    dom.btnMistakeContinue.addEventListener("click", () => {
       if (host) host.continueAfterMistake();
     });
-    dom.btnNextLevel.addEventListener("click", function () {
+    dom.btnNextLevel.addEventListener("click", () => {
       if (host) host.startNextLevel();
     });
-    dom.btnPlayAgain.addEventListener("click", function () {
+    dom.btnPlayAgain.addEventListener("click", () => {
       if (host) host.startNewGame();
     });
-    dom.btnBackLobby.addEventListener("click", function () {
+    dom.btnBackLobby.addEventListener("click", () => {
       if (host) host.returnToLobby();
     });
-    dom.btnHostToLobby.addEventListener("click", function () {
+    dom.btnHostToLobby.addEventListener("click", () => {
       if (host) host.returnToLobby();
     });
 
-    dom.btnSyncNow.addEventListener("click", function () {
+    dom.btnSyncNow.addEventListener("click", () => {
       if (session) {
         session.triggerClockSyncNow();
-        appendLocalLog("info", "Manueller Clock-Sync gestartet (5 Pings) …");
+        appendLocalLog("info", "Clock-Sync (5 Pings)…");
       }
     });
-    dom.btnSimDisconnect.addEventListener("click", function () {
+    dom.btnSimDisconnect.addEventListener("click", () => {
       if (currentRole === "client" && session) {
         session.simulateClientDrop();
       }
     });
-    dom.btnClearLog.addEventListener("click", function () {
+    dom.btnClearLog.addEventListener("click", () => {
       dom.eventLog.innerHTML = "";
     });
     dom.btnWakeLock.addEventListener("click", toggleWakeLock);
 
-    dom.roomCodeBtn.addEventListener("click", function () {
-      copyText(currentRoomCode, "Raum-Code " + currentRoomCode + " kopiert.");
+    dom.roomCodeBtn.addEventListener("click", () => {
+      copyText(currentRoomCode, "Code " + currentRoomCode + " kopiert.");
     });
-    dom.btnCopyLink.addEventListener("click", function () {
+    dom.btnCopyLink.addEventListener("click", () => {
       const url = global.location.origin + global.location.pathname
         + "?room=" + encodeURIComponent(currentRoomCode)
         + "&mode=" + encodeURIComponent(currentMode);
-      copyText(url, "Einladungslink kopiert.");
+      copyText(url, "Link kopiert.");
     });
 
     bindSyncPadEvents();
     bindArmPadEvents();
 
-    global.addEventListener("online", function () {
+    global.addEventListener("online", () => {
       if (currentRole === "client" && isReconnecting) {
-        appendLocalLog("info", "Netzwerk wieder online – starte Reconnect sofort.");
+        appendLocalLog("info", "Online – Reconnect.");
         attemptClientReconnect();
       } else if (currentRole === "host" && hostSignalingLost && session) {
         session.reconnectSignaling();
       }
     });
 
-    global.addEventListener("beforeunload", function () {
+    global.addEventListener("beforeunload", () => {
       userInitiatedLeave = true;
       if (host) host.destroy();
       if (session) session.destroy();

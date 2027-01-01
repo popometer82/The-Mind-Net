@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#121511">
-  <title>The Mind Net – v0.3.0</title>
+  <title>The Mind Net – v1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121511'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='monospace' font-weight='700' font-size='34' fill='%238da862'%3EM%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
   <!-- PeerJS 1.5.5 via jsDelivr (fuer WebRTC Signaling). Im Lokal-Mock nicht noetig. -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
@@ -12,27 +13,23 @@
   <script src="js/host.js" defer></script>
   <script src="js/ui.js" defer></script>
   <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#121212">
 </head>
 <body>
   <div class="app">
     <header class="topbar">
       <div class="brand">
         <span class="brand-dot" id="global-status-dot" aria-hidden="true"></span>
-        <div>
-          <h1>The Mind Net</h1>
-          <p class="subtitle">Komplett &amp; Mobil-Politur</p>
-        </div>
+        <h1>The Mind Net</h1>
       </div>
-      <span class="badge version-badge">v0.3.0</span>
+      <span class="badge version-badge">v1.0.0</span>
     </header>
 
     <!-- Ansicht 1: Lobby (Raum erstellen / beitreten) -->
     <main id="view-lobby" class="view">
       <section class="panel">
         <div class="panel-header">
-          <h2>1. Identit&auml;t &amp; Transport</h2>
-          <span id="peerjs-lib-status" class="pill pill-muted">Pr&uuml;fe PeerJS&hellip;</span>
+          <h2>1. Identität &amp; Transport</h2>
+          <span id="peerjs-lib-status" class="pill pill-muted">Prüfe PeerJS…</span>
         </div>
 
         <label class="field">
@@ -40,27 +37,27 @@
           <input id="input-player-name" type="text" maxlength="20" placeholder="z. B. Thomas" autocomplete="nickname">
         </label>
 
-        <fieldset class="mode-group">
+        <fieldset class="mode-group debug-only">
           <legend>Verbindungsmodus</legend>
           <label class="mode-option">
             <input type="radio" name="transport-mode" value="peerjs" checked>
             <div>
               <strong>WebRTC / PeerJS</strong>
-              <small>Standard (echte Ger&auml;te &amp; Multi-Tab, ben&ouml;tigt Internet f&uuml;r Handshake)</small>
+              <small>Standard (echte Geräte &amp; Multi-Tab)</small>
             </div>
           </label>
           <label class="mode-option">
             <input type="radio" name="transport-mode" value="mock">
             <div>
               <strong>Lokal-Mock (BroadcastChannel)</strong>
-              <small>Nur Multi-Tab im selben Browser &ndash; komplett offline + Lag-Simulation</small>
+              <small>Nur Multi-Tab im selben Browser (offline)</small>
             </div>
           </label>
         </fieldset>
 
-        <div id="mock-settings-lobby" class="subpanel hidden">
+        <div id="mock-settings-lobby" class="subpanel hidden debug-only">
           <label class="field">
-            <span>Simulierte Einweg-Latenz (Mock-Modus): <strong id="mock-lag-lobby-val">0 ms</strong> (RTT &asymp; <span id="mock-rtt-lobby-val">0 ms</span>)</span>
+            <span>Simulierte Einweg-Latenz (Mock): <strong id="mock-lag-lobby-val">0 ms</strong> (RTT ≈ <span id="mock-rtt-lobby-val">0 ms</span>)</span>
             <input id="input-mock-lag-lobby" type="range" min="0" max="400" step="10" value="0">
           </label>
         </div>
@@ -69,7 +66,7 @@
       <div class="grid-2">
         <section class="panel">
           <h2>2. Neuen Raum erstellen</h2>
-          <p class="muted">Dieser Tab / dieses Ger&auml;t ist der autoritative Host (Spieler 1, 2&ndash;4 Spieler).</p>
+          <p class="muted">Autoritativer Host (2–4 Spieler).</p>
           <button id="btn-create-room" class="btn btn-primary btn-block" type="button">
             Raum erstellen (Host)
           </button>
@@ -89,8 +86,8 @@
 
       <p id="lobby-feedback" class="feedback hidden" role="alert"></p>
 
-      <section class="panel info-strip">
-        <strong>Multi-Tab-Tipp:</strong> Im Host-Tab vor Spielstart <em>Multi-Tab-Test-Hilfen</em> aufklappen f&uuml;r PC-Sync-Einrasten und 2500&nbsp;ms Slow-Mo. Im Client-Tab l&auml;sst sich im Diagnose-Panel ein Verbindungsabbruch zum Reconnect-Test simulieren.
+      <section class="panel info-strip debug-only">
+        <strong>Debug-Modus (?debug=1):</strong> Im Host-Tab vor Spielstart <em>Multi-Tab-Test-Hilfen</em> aufklappen. Im Client-Tab lässt sich im Diagnose-Panel ein Abbruch testen.
       </section>
     </main>
 
@@ -98,11 +95,8 @@
     <main id="view-room" class="view hidden">
       <section class="panel room-bar">
         <div class="room-meta">
-          <div>
-            <span class="label">Raum-Code</span>
-            <button id="btn-copy-code" class="room-code-btn" type="button" title="Code kopieren">----</button>
-          </div>
-          <div class="meta-pills">
+          <button id="btn-copy-code" class="room-code-btn" type="button" title="Code kopieren">----</button>
+          <div class="meta-pills debug-only">
             <span id="room-mode-pill" class="pill">--</span>
             <span id="room-role-pill" class="pill">--</span>
             <span id="room-phase-pill" class="pill pill-olive">LOBBY</span>
@@ -113,14 +107,21 @@
         </div>
         <div class="room-actions">
           <button id="btn-copy-link" class="btn btn-ghost btn-sm" type="button">Link</button>
-          <button id="btn-toggle-sound" class="btn btn-ghost btn-sm" type="button" title="Dezente Audio-Signale umschalten">Ton: An</button>
-          <button id="btn-toggle-vib" class="btn btn-ghost btn-sm" type="button" title="Haptisches Feedback umschalten">Vib: An</button>
-          <button id="btn-wake-lock" class="btn btn-ghost btn-sm" type="button" title="Bildschirm aktiv halten (Auto im Raum)">Wake: Aus</button>
+          <button id="btn-toggle-settings" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="settings-popover">Optionen</button>
           <button id="btn-leave-room" class="btn btn-danger btn-sm" type="button">Verlassen</button>
         </div>
       </section>
 
-      <!-- Visueller Reconnect-Hinweis (Host Signaling, Client-Abbruch oder Offline-Mitspieler) -->
+      <section id="settings-popover" class="panel compact-panel settings-popover hidden">
+        <div class="btn-row">
+          <button id="btn-toggle-sound" class="btn btn-ghost btn-sm" type="button">Ton: An</button>
+          <button id="btn-toggle-vib" class="btn btn-ghost btn-sm" type="button">Vib: An</button>
+          <button id="btn-wake-lock" class="btn btn-ghost btn-sm" type="button">Wake: Aus</button>
+          <button id="btn-toggle-debug" class="btn btn-ghost btn-sm" type="button">Debug: Aus</button>
+        </div>
+      </section>
+
+      <!-- Visueller Reconnect-Hinweis -->
       <section id="reconnect-banner" class="reconnect-banner hidden" role="alert">
         <div class="reconnect-text">
           <strong id="reconnect-title">Verbindung unterbrochen</strong>
@@ -134,60 +135,59 @@
 
       <p id="room-feedback" class="feedback hidden" role="status"></p>
 
-      <!-- Unteransicht A: Raum-Lobby (vor Spielstart) -->
+      <!-- Unteransicht A: Raum-Lobby -->
       <div id="stage-lobby" class="stage-stack">
         <section class="panel">
           <div class="panel-header">
             <h2>Mitspieler (<span id="lobby-player-count">0</span>/4)</h2>
-            <span id="lobby-config-pill" class="pill pill-muted">Mind. 2 Spieler n&ouml;tig</span>
+            <span id="lobby-config-pill" class="pill pill-muted">Mind. 2 Spieler nötig</span>
           </div>
           <div id="lobby-players-grid" class="players-grid"></div>
         </section>
 
         <section class="panel" id="host-start-panel">
-          <h2>Spiel starten (Originalregeln)</h2>
-          <p class="muted" id="start-rules-preview">
-            2 Spieler: Level 12 &middot; 2 Leben &middot; 1 Wurfstern |
-            3 Spieler: Level 10 &middot; 3 Leben &middot; 1 Wurfstern |
-            4 Spieler: Level 8 &middot; 4 Leben &middot; 1 Wurfstern
+          <h2>Spiel starten</h2>
+          <p class="muted debug-only" id="start-rules-preview">
+            2 Spieler: Level 12 · 2 Leben · 1 Wurfstern |
+            3 Spieler: Level 10 · 3 Leben · 1 Wurfstern |
+            4 Spieler: Level 8 · 4 Leben · 1 Wurfstern
           </p>
-          <p class="muted small-note">
-            Belohnungen: Level 2/5/8 &rarr; +1 Wurfstern (max. 3) &middot; Level 3/6/9 &rarr; +1 Leben (max. 5). Wurfstern-Abstimmung aktiv.
+          <p class="muted small-note debug-only">
+            Belohnungen: Level 2/5/8 → +1 Wurfstern (max. 3) · Level 3/6/9 → +1 Leben (max. 5).
           </p>
           <button id="btn-start-game" class="btn btn-primary btn-block" type="button" disabled>
             Spiel starten (mind. 2 Spieler)
           </button>
           <p id="client-wait-hint" class="muted hidden" style="margin-top: 8px; margin-bottom: 0;">
-            Warte darauf, dass der Host das Spiel startet &hellip;
+            Warte auf Host…
           </p>
         </section>
 
         <!-- Optionale Multi-Tab-Test-Hilfen fuer den Host -->
-        <details id="host-test-options" class="panel details-panel hidden">
-          <summary>Multi-Tab-Test-Hilfen (nur Host &ndash; Standard = Originalregeln)</summary>
+        <details id="host-test-options" class="panel details-panel hidden debug-only">
+          <summary>Multi-Tab-Test-Hilfen (nur Host)</summary>
           <div class="test-options-body">
             <label class="check-row">
               <input id="opt-sync-toggle" type="checkbox">
               <div>
                 <strong>Sync-Ritual per Klick einrasten (PC-Test)</strong>
-                <small>Erlaubt in einem Browser mit 2+ Tabs nacheinander &bdquo;Bereit&ldquo; einzurasten statt gleichzeitig gedr&uuml;ckt zu halten.</small>
+                <small>Erlaubt nacheinander Einrasten in mehreren Tabs.</small>
               </div>
             </label>
 
             <label class="field" style="margin-top: 10px;">
-              <span>Grace Period (Pufferfenster bei &Uuml;berholungen)</span>
+              <span>Grace Period</span>
               <select id="opt-grace-ms">
-                <option value="300" selected>300 ms (Standard laut Konzept)</option>
-                <option value="2500">2500 ms (Slow-Mo f&uuml;r Multi-Tab-Test)</option>
+                <option value="300" selected>300 ms (Standard)</option>
+                <option value="2500">2500 ms (Slow-Mo)</option>
               </select>
             </label>
           </div>
         </details>
       </div>
 
-      <!-- Unteransicht B: Laufendes Spiel -->
+      <!-- Unteransicht B: Laufendes Spiel (Ein-Screen-Layout) -->
       <div id="stage-game" class="stage-stack hidden">
-        <!-- Kompaktes Spiel-HUD -->
         <section class="panel hud-bar" aria-label="Spielstatus">
           <div class="hud-item">
             <span class="label">Level</span>
@@ -198,19 +198,17 @@
             <strong id="hud-lives">--</strong>
           </div>
           <div class="hud-item">
-            <span class="label">Wurfsterne</span>
+            <span class="label">Sterne</span>
             <strong id="hud-stars">--</strong>
           </div>
           <div class="hud-item">
-            <span class="label">Karten offen</span>
+            <span class="label">Offen</span>
             <strong id="hud-cards-left">0</strong>
           </div>
         </section>
 
-        <!-- Kurzer Event-Banner (z. B. Grace-Save, Abbruch, Go) -->
         <div id="game-banner" class="game-banner hidden" role="status"></div>
 
-        <!-- Kompakte Spieler-Leiste -->
         <section class="panel compact-panel">
           <div id="game-players-grid" class="game-players-grid"></div>
         </section>
@@ -218,25 +216,25 @@
         <!-- Phase: SYNC_READY -->
         <section id="panel-sync-ready" class="panel stage-card hidden">
           <div class="panel-header">
-            <h2 id="sync-title">Level 1 &ndash; Synchronisieren</h2>
-            <span id="sync-mode-pill" class="pill pill-olive">Hold-to-Sync (1,0 s)</span>
+            <h2 id="sync-title">Level 1 – Sync</h2>
+            <span id="sync-mode-pill" class="pill pill-olive debug-only">Hold-to-Sync</span>
           </div>
-          <p class="muted" id="sync-instructions">
-            Schaut euch eure Karten an (keine Absprache!). Dann legen alle gleichzeitig den Finger auf das Feld und halten 1 Sekunde gedr&uuml;ckt.
+          <p class="muted debug-only" id="sync-instructions">
+            Keine Absprache. Alle halten 1 Sekunde gedrückt.
           </p>
 
           <div class="sync-progress-wrap" aria-label="Sync-Fortschritt">
             <div id="sync-progress-bar" class="sync-progress-bar"></div>
           </div>
 
-          <div id="sync-pad" class="arm-pad sync-pad" role="button" tabindex="0" aria-pressed="false">
-            <span class="arm-pad-title" id="sync-pad-title">Hand auflegen &amp; halten</span>
-            <span class="arm-pad-sub" id="sync-pad-sub">Warte auf alle Spieler (0 / 0)</span>
+          <div class="hand-preview-wrap">
+            <span class="label">Deine Karten</span>
+            <div id="sync-hand-cards" class="hand-cards"></div>
           </div>
 
-          <div class="hand-preview-wrap">
-            <span class="label">Deine Karten f&uuml;r dieses Level (nur f&uuml;r dich sichtbar)</span>
-            <div id="sync-hand-cards" class="hand-cards"></div>
+          <div id="sync-pad" class="arm-pad sync-pad" role="button" tabindex="0" aria-pressed="false">
+            <span class="arm-pad-title" id="sync-pad-title">Hand auflegen &amp; halten</span>
+            <span class="arm-pad-sub" id="sync-pad-sub">Bereit: 0 / 0</span>
           </div>
         </section>
 
@@ -244,95 +242,91 @@
         <section id="panel-playing" class="panel stage-card hidden">
           <div class="pile-zone">
             <div class="pile-meta">
-              <span class="label">Ablagestapel</span>
+              <span class="label">Stapel</span>
               <div class="btn-row">
-                <span id="pile-slowmo-badge" class="pill pill-amber hidden">Slow-Mo: 2,5 s</span>
+                <span id="pile-slowmo-badge" class="pill pill-amber hidden">Slow-Mo 2,5 s</span>
                 <span id="pile-count-pill" class="pill pill-muted">0 gespielt</span>
               </div>
             </div>
             <div class="pile-row">
               <div id="pile-top-card" class="play-card pile-card is-empty">--</div>
               <div class="pile-history-wrap">
-                <span class="label">Verlauf (Level)</span>
+                <span class="label">Verlauf</span>
                 <div id="pile-history" class="pile-history">
-                  <span class="muted small-note">Noch keine Karte gelegt</span>
+                  <span class="muted small-note">Leer</span>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Wurfstern-Steuerung & Abstimmungsleiste -->
           <div id="shuriken-bar" class="shuriken-bar">
             <div id="shuriken-idle" class="shuriken-row">
-              <div class="shuriken-info">
-                <strong>&#9733; Wurfstern</strong>
-                <span id="shuriken-idle-sub" class="muted small-note">Alle legen ihre niedrigste Karte offen ab.</span>
-              </div>
+              <strong class="shuriken-title">★ Wurfstern</strong>
               <button id="btn-propose-shuriken" class="btn btn-secondary btn-sm" type="button">
-                Wurfstern vorschlagen
+                Wurfstern (★)
               </button>
             </div>
 
             <div id="shuriken-vote-box" class="shuriken-vote-box hidden">
               <div class="shuriken-vote-head">
-                <strong id="shuriken-vote-title">Wurfstern vorgeschlagen!</strong>
+                <strong id="shuriken-vote-title">Wurfstern vorgeschlagen</strong>
                 <span id="shuriken-vote-count" class="pill pill-amber">1 / 2</span>
               </div>
-              <p id="shuriken-vote-sub" class="muted small-note" style="margin: 0;">--</p>
+              <p id="shuriken-vote-sub" class="muted small-note debug-only" style="margin: 0;">--</p>
               <div class="shuriken-vote-actions">
-                <button id="btn-shuriken-yes" class="btn btn-primary btn-sm" type="button">Zustimmen (&#9733;)</button>
+                <button id="btn-shuriken-yes" class="btn btn-primary btn-sm" type="button">Zustimmen (★)</button>
                 <button id="btn-shuriken-no" class="btn btn-danger btn-sm" type="button">Ablehnen</button>
               </div>
             </div>
           </div>
 
           <div class="hand-zone">
-            <div class="panel-header" style="margin-bottom: 6px;">
-              <span class="label" style="margin: 0;">Deine Hand (aufsteigend &ndash; nur f&uuml;r dich sichtbar)</span>
-              <span id="hand-pending-pill" class="pill pill-amber hidden">Pr&uuml;fe Karte &hellip;</span>
+            <div class="panel-header" style="margin-bottom: 4px;">
+              <span class="label" style="margin: 0;">Deine Hand</span>
+              <span id="hand-pending-pill" class="pill pill-amber hidden">Prüfe…</span>
             </div>
             <div id="playing-hand-cards" class="hand-cards"></div>
           </div>
 
           <div id="arm-pad" class="arm-pad" role="button" tabindex="0" aria-pressed="false">
             <span class="arm-pad-title" id="arm-pad-title">Finger auflegen &amp; halten</span>
-            <span class="arm-pad-sub" id="arm-pad-sub">ARM_STATE: false</span>
+            <span class="arm-pad-sub" id="arm-pad-sub">Halten = Finger drauf · Loslassen = Legen</span>
           </div>
         </section>
 
         <!-- Phase: SHURIKEN_RESOLVE -->
         <section id="panel-shuriken" class="panel stage-card shuriken-resolve-panel hidden">
-          <h2>&#9733; Wurfstern eingesetzt!</h2>
-          <p id="shuriken-resolve-summary" class="muted">Jeder Spieler hat seine niedrigste Karte offen abgelegt.</p>
+          <h2>★ Wurfstern eingesetzt</h2>
+          <p id="shuriken-resolve-summary" class="muted">Niedrigste Karten offen abgelegt.</p>
           <div class="mistake-detail shuriken-detail">
             <div class="mistake-discard-col">
-              <span class="label">Offen abgelegte niedrigste Karten</span>
+              <span class="label">Abgelegte Karten</span>
               <div id="shuriken-discarded-list" class="discard-list"></div>
             </div>
           </div>
-          <p class="muted small-note" id="shuriken-resolve-meta">Verbleibende Wurfsterne: --</p>
+          <p class="muted small-note" id="shuriken-resolve-meta">--</p>
           <button id="btn-shuriken-continue" class="btn btn-primary btn-block hidden" type="button">Weiter</button>
-          <p id="shuriken-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host &hellip;</p>
+          <p id="shuriken-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host…</p>
         </section>
 
         <!-- Phase: MISTAKE_PAUSE -->
         <section id="panel-mistake" class="panel stage-card mistake-panel hidden">
-          <h2>Regelfehler &ndash; -1 Leben</h2>
+          <h2>Regelfehler · -1 Leben</h2>
           <p id="mistake-summary" class="muted">--</p>
-          <p id="mistake-extra" class="muted small-note hidden"></p>
+          <p id="mistake-extra" class="muted small-note hidden debug-only"></p>
           <div class="mistake-detail">
             <div>
               <span class="label">Gespielt</span>
               <div id="mistake-played-card" class="play-card is-mistake">--</div>
             </div>
             <div class="mistake-discard-col">
-              <span class="label">Aufgedeckt &amp; abgeworfen (niedrigere Karten)</span>
+              <span class="label">Abgeworfen</span>
               <div id="mistake-discarded-list" class="discard-list"></div>
             </div>
           </div>
-          <p class="muted small-note" id="mistake-lives-left">Verbleibende Leben: --</p>
+          <p class="muted small-note" id="mistake-lives-left">--</p>
           <button id="btn-mistake-continue" class="btn btn-primary btn-block hidden" type="button">Weiter</button>
-          <p id="mistake-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host &hellip;</p>
+          <p id="mistake-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host…</p>
         </section>
 
         <!-- Phase: LEVEL_CLEAR -->
@@ -340,8 +334,8 @@
           <h2 id="clear-title">Level geschafft!</h2>
           <p id="clear-reward" class="reward-badge">--</p>
           <p id="clear-meta" class="muted">--</p>
-          <button id="btn-next-level" class="btn btn-primary btn-block hidden" type="button">N&auml;chstes Level starten</button>
-          <p id="clear-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host &hellip;</p>
+          <button id="btn-next-level" class="btn btn-primary btn-block hidden" type="button">Nächstes Level</button>
+          <p id="clear-wait-hint" class="muted hidden" style="margin: 0;">Warte auf Host…</p>
         </section>
 
         <!-- Phase: VICTORY / GAME_OVER -->
@@ -350,18 +344,18 @@
           <p id="end-subtitle" class="muted">--</p>
 
           <div id="end-mistake-box" class="subpanel hidden">
-            <span class="label">Letzter Fehler (Ausl&ouml;ser)</span>
+            <span class="label">Letzter Fehler</span>
             <p id="end-mistake-text" class="small-note" style="margin: 4px 0 8px;">--</p>
             <div id="end-mistake-discarded" class="discard-list"></div>
           </div>
 
-          <div class="stats-grid" style="margin-top: 12px;">
+          <div class="stats-grid" style="margin-top: 10px;">
             <div class="stat-box">
-              <span class="label">Erreichtes Level</span>
+              <span class="label">Level</span>
               <strong id="end-stat-level">--</strong>
             </div>
             <div class="stat-box">
-              <span class="label">Rest-Leben</span>
+              <span class="label">Leben</span>
               <strong id="end-stat-lives">--</strong>
             </div>
             <div class="stat-box">
@@ -374,23 +368,23 @@
             </div>
           </div>
 
-          <div id="end-host-actions" class="grid-2 hidden" style="margin-top: 12px;">
-            <button id="btn-play-again" class="btn btn-primary btn-block" type="button">Nochmal spielen</button>
-            <button id="btn-back-lobby" class="btn btn-secondary btn-block" type="button">Zur&uuml;ck zur Lobby</button>
+          <div id="end-host-actions" class="grid-2 hidden" style="margin-top: 10px;">
+            <button id="btn-play-again" class="btn btn-primary btn-block" type="button">Nochmal</button>
+            <button id="btn-back-lobby" class="btn btn-secondary btn-block" type="button">Lobby</button>
           </div>
-          <p id="end-wait-hint" class="muted hidden" style="margin-top: 10px; margin-bottom: 0;">Warte auf Host &hellip;</p>
+          <p id="end-wait-hint" class="muted hidden" style="margin-top: 10px; margin-bottom: 0;">Warte auf Host…</p>
         </section>
       </div>
 
-      <!-- Einklappbare Diagnose & Ereignis-Log -->
-      <details id="diagnostics-panel" class="panel details-panel">
-        <summary>Netzwerk-Diagnose, Clock-Sync &amp; Ereignis-Log (<span id="diag-summary-rtt">-- ms</span>)</summary>
+      <!-- Einklappbare Diagnose (nur im ?debug=1 Modus) -->
+      <details id="diagnostics-panel" class="panel details-panel debug-only">
+        <summary>Diagnose &amp; Log (<span id="diag-summary-rtt">-- ms</span>)</summary>
         <div class="details-body">
           <div class="panel-header">
-            <span class="label" style="margin: 0;">Clock-Sync (5 Initial-Pings &middot; Auto-Refresh 30 s)</span>
+            <span class="label" style="margin: 0;">Clock-Sync (5 Pings · 30 s)</span>
             <div class="btn-row">
               <button id="btn-sync-now" class="btn btn-ghost btn-sm" type="button">Sync jetzt</button>
-              <button id="btn-sim-disconnect" class="btn btn-ghost btn-sm hidden" type="button" title="Simuliert einen Verbindungsabbruch zum Testen des Auto-Reconnects">Test: Abbruch</button>
+              <button id="btn-sim-disconnect" class="btn btn-ghost btn-sm hidden" type="button">Test: Abbruch</button>
               <button id="btn-host-to-lobby" class="btn btn-ghost btn-sm hidden" type="button">Lobby-Reset</button>
               <button id="btn-clear-log" class="btn btn-ghost btn-sm" type="button">Log leeren</button>
             </div>
@@ -398,47 +392,40 @@
 
           <div class="stats-grid">
             <div class="stat-box">
-              <span class="label">Live-Ping (Median)</span>
+              <span class="label">Ping</span>
               <strong id="stat-rtt">-- ms</strong>
             </div>
             <div class="stat-box">
-              <span class="label">Uhr-Offset</span>
+              <span class="label">Offset</span>
               <strong id="stat-offset">-- ms</strong>
             </div>
             <div class="stat-box">
-              <span class="label">Sync-Samples</span>
+              <span class="label">Samples</span>
               <strong id="stat-samples">0 / 5</strong>
             </div>
             <div class="stat-box">
-              <span class="label">N&auml;chster Auto-Sync</span>
+              <span class="label">Next Sync</span>
               <strong id="stat-next-sync">-- s</strong>
             </div>
           </div>
 
           <div class="clock-compare">
             <span>Lokal: <code id="clock-local">--:--:--.---</code></span>
-            <span>Host (gesch&auml;tzt): <code id="clock-est-host">--:--:--.---</code></span>
+            <span>Host: <code id="clock-est-host">--:--:--.---</code></span>
             <span id="diag-grace-label">Grace: <code>300 ms</code></span>
           </div>
 
           <div id="mock-settings-room" class="subpanel hidden">
             <label class="field">
-              <span>Mock Einweg-Latenz live anpassen: <strong id="mock-lag-room-val">0 ms</strong> (RTT &asymp; <span id="mock-rtt-room-val">0 ms</span>)</span>
+              <span>Mock-Latenz: <strong id="mock-lag-room-val">0 ms</strong> (RTT ≈ <span id="mock-rtt-room-val">0 ms</span>)</span>
               <input id="input-mock-lag-room" type="range" min="0" max="400" step="10" value="0">
             </label>
           </div>
 
-          <ul id="event-log" class="event-log" aria-live="polite" style="margin-top: 12px;"></ul>
+          <ul id="event-log" class="event-log" aria-live="polite" style="margin-top: 10px;"></ul>
         </div>
       </details>
     </main>
   </div>
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js');
-      });
-    }
-  </script>
 </body>
 </html>
