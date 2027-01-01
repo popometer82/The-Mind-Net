@@ -348,6 +348,9 @@
         case "SHURIKEN_VOTE":
           this._handleShurikenVote(fromId, msg);
           break;
+      case "FORCE_RESYNC":
+        this._handleForceResync(fromId);
+        break;
         default:
           break;
       }
@@ -525,6 +528,27 @@
 
     voteHostShuriken(approve) {
       this._handleShurikenVote(this.hostPeerId, { approve: approve });
+    }
+
+    forceHostResync() {
+      this._handleForceResync(this.hostPeerId);
+    }
+
+    _handleForceResync(peerId) {
+      if (this.state.phase !== "PLAYING") return;
+      if (this.state.pendingPlays.length > 0) return;
+      const p = this._findPlayer(peerId);
+      if (!p || !p.connected) return;
+
+      this._clearTimers();
+      this._resetAllArms();
+      this._resetAllReady();
+      this.state.shurikenVote = null;
+      this.state.phase = "SYNC_READY";
+      this._setBanner("warn", p.name + " bittet um Fokus – neu konzentrieren!");
+      this._emitCue("cancel");
+      this._pushEvent("warn", p.name + " hat eine Neu-Konzentration ausgelöst.");
+      this.broadcast();
     }
 
     handleDisconnect(peerId, voluntary) {

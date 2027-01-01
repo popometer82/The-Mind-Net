@@ -288,9 +288,15 @@
             <div id="playing-hand-cards" class="hand-cards"></div>
           </div>
 
-          <div id="arm-pad" class="arm-pad" role="button" tabindex="0" aria-pressed="false">
-            <span class="arm-pad-title" id="arm-pad-title">Finger auflegen &amp; halten</span>
-            <span class="arm-pad-sub" id="arm-pad-sub">Halten = Finger drauf · Loslassen = Legen</span>
+          <div class="play-action-row">
+            <div id="arm-pad" class="arm-pad" role="button" tabindex="0" aria-pressed="false">
+              <span class="arm-pad-title" id="arm-pad-title">Finger auflegen &amp; halten</span>
+              <span class="arm-pad-sub" id="arm-pad-sub">Halten = Finger drauf · Loslassen = Legen</span>
+            </div>
+            <button id="btn-force-resync" class="arm-pad resync-pad" type="button">
+              <span class="arm-pad-title">Neu konzentrieren</span>
+              <span class="arm-pad-sub">Pause &amp; neu synchronisieren</span>
+            </button>
           </div>
         </section>
 

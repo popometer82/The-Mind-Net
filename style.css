@@ -898,6 +898,44 @@ input[type="range"] {
 .arm-pad.is-disabled { opacity: 0.55; cursor: not-allowed; border-style: dashed; }
 .arm-pad:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
 
+.play-action-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  flex: 1 0 auto;
+}
+
+.play-action-row .arm-pad {
+  padding: 10px 8px;
+}
+
+.play-action-row .arm-pad-title {
+  font-size: 0.94rem;
+}
+
+.play-action-row .arm-pad-sub {
+  font-size: 0.72rem;
+}
+
+.resync-pad {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: #ffd4d0;
+  font-family: var(--sans);
+}
+
+.resync-pad .arm-pad-sub {
+  color: #f0aba5;
+}
+
+.resync-pad:hover:not(:disabled) {
+  background: #472320;
+}
+
+.resync-pad:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
 /* Mistake & Level Clear */
 .mistake-panel { border-color: var(--danger); background: #201514; }
 .mistake-detail {

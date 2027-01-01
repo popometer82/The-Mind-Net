@@ -1573,6 +1573,7 @@
     dom.armPad = $("arm-pad");
     dom.armPadTitle = $("arm-pad-title");
     dom.armPadSub = $("arm-pad-sub");
+    dom.btnForceResync = $("btn-force-resync");
 
     dom.panelShuriken = $("panel-shuriken");
     dom.shurikenResolveSummary = $("shuriken-resolve-summary");
@@ -1779,6 +1780,18 @@
 
     bindSyncPadEvents();
     bindArmPadEvents();
+
+    if (dom.btnForceResync) {
+      dom.btnForceResync.addEventListener("click", () => {
+        ensureAudioContext();
+        if (!latestSnapshot || latestSnapshot.phase !== "PLAYING") return;
+        if (currentRole === "host" && host) {
+          host.forceHostResync();
+        } else if (currentRole === "client" && session) {
+          session.sendToHost({ type: "FORCE_RESYNC" });
+        }
+      });
+    }
 
     global.addEventListener("online", () => {
       if (currentRole === "client" && isReconnecting) {
